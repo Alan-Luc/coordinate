@@ -255,7 +255,7 @@ func (c *Coordinator) reserveSavedSessionLocked(ctx context.Context, jobID, name
 			return ResumeReservation{}, errors.New("saved session conflicts with an existing reservation")
 		}
 	}
-	if err := c.rejectOwnedHolders(snapshot); err != nil {
+	if err := c.rejectOwnedHolders(snapshot, holder); err != nil {
 		return ResumeReservation{}, err
 	}
 	if err := savedpi.Recheck(snapshot); err != nil {
@@ -328,7 +328,7 @@ func (c *Coordinator) reservationBirthEnded(r ResumeReservation) (bool, error) {
 	return err == nil && status == ProcessEnded, nil
 }
 
-func (c *Coordinator) rejectOwnedHolders(target savedpi.Snapshot) error {
+func (c *Coordinator) rejectOwnedHolders(target savedpi.Snapshot, holder *SessionTarget) error {
 	ids, err := c.store.ids()
 	if err != nil {
 		return err
@@ -383,7 +383,8 @@ func (c *Coordinator) rejectOwnedHolders(target savedpi.Snapshot) error {
 						return errors.New("saved session belongs to a former or enrolled manager")
 					}
 				}
-				if processStatus != ProcessEnded && observationConflicts(observation, target) {
+				switchingHolder := holder != nil && holder.ID == id && sameIdentity(holder.Pane, *launch.Pane)
+				if processStatus != ProcessEnded && !switchingHolder && observationConflicts(observation, target) {
 					return errors.New("saved session conflicts with an observed owned holder")
 				}
 			}

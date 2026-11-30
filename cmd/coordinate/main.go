@@ -92,6 +92,9 @@ func run(args []string, in *os.File, out, errOut io.Writer) int {
 	if len(args) > 0 && args[0] == "_manager-host" {
 		return runManagerHost(ctx, c, args, in, out, fail, invalid)
 	}
+	if len(args) > 0 && args[0] == "_reserve-switch" {
+		return runReserveSwitch(ctx, c, args, in, out, fail, invalid)
+	}
 	if len(args) > 0 && (strings.HasPrefix(args[0], "_") || args[0] == "send" || args[0] == "stop" || args[0] == "force-stop") {
 		return runControl(ctx, c, args, in, out, errOut, fail, invalid)
 	}

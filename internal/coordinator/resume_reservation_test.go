@@ -236,7 +236,7 @@ func TestResumeReservationFormerManagerConflictsByEitherKey(t *testing.T) {
 			if err := c.communicationSave(state); err != nil {
 				t.Fatal(err)
 			}
-			if err := c.rejectOwnedHolders(target); err == nil {
+			if err := c.rejectOwnedHolders(target, nil); err == nil {
 				t.Fatal("former manager path or native ID was not excluded")
 			}
 		})
@@ -311,7 +311,7 @@ func TestResumeReservationRevokedLegacyNoPaneIsNotUnknown(t *testing.T) {
 	}
 	c := &Coordinator{store: s}
 	snapshot := resumeFixture(t, filepath.Join(root, "target"), "native-revoked")
-	if err := c.rejectOwnedHolders(snapshot); err != nil {
+	if err := c.rejectOwnedHolders(snapshot, nil); err != nil {
 		t.Fatalf("proved revoked no-pane legacy job blocked resume: %v", err)
 	}
 }
@@ -364,7 +364,7 @@ func TestResumeReservationEndedHistoryDoesNotBlockKnownTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &Coordinator{store: s}
-	if err := c.rejectOwnedHolders(target); err != nil {
+	if err := c.rejectOwnedHolders(target, nil); err != nil {
 		t.Fatalf("ended runtime history incorrectly blocked target: %v", err)
 	}
 	state := communicationState{Schema: 1, Protocol: CommunicationProtocol, Managers: []CommunicationManager{{ID: "123e4567-e89b-42d3-a456-426614174081", SessionFile: target.CanonicalFile, SessionID: target.NativeID}}, Bindings: []CommunicationBinding{}, Messages: []CommunicationMessage{}, Seen: []communicationSeen{}}
@@ -373,7 +373,7 @@ func TestResumeReservationEndedHistoryDoesNotBlockKnownTarget(t *testing.T) {
 	}
 	t.Run("unrelated former manager does not exclude every target", func(t *testing.T) {
 		unrelated := resumeFixture(t, filepath.Join(root, "unrelated"), "unrelated-session")
-		if err := c.rejectOwnedHolders(unrelated); err != nil {
+		if err := c.rejectOwnedHolders(unrelated, nil); err != nil {
 			t.Fatalf("unrelated target blocked by manager history: %v", err)
 		}
 	})
@@ -397,7 +397,7 @@ func TestResumeReservationEndedHistoryDoesNotBlockKnownTarget(t *testing.T) {
 		if candidate.Inode != target.Inode || candidate.NativeID == target.NativeID || candidate.CanonicalFile == target.CanonicalFile {
 			t.Fatal("fixture did not isolate historical inode exclusion")
 		}
-		if err := c.rejectOwnedHolders(candidate); err == nil {
+		if err := c.rejectOwnedHolders(candidate, nil); err == nil {
 			t.Fatal("former manager historical inode was released")
 		}
 	})
@@ -482,7 +482,7 @@ func TestResumeReservationEmptyHistoryCannotSkipCurrentSelfTarget(t *testing.T) 
 		t.Fatal(err)
 	}
 	c := &Coordinator{store: s}
-	if err := c.rejectOwnedHolders(target); err == nil {
+	if err := c.rejectOwnedHolders(target, nil); err == nil {
 		t.Fatal("current self-target was not rejected")
 	}
 }
@@ -502,5 +502,76 @@ func TestReadReservationsIgnoresInterruptedWriteTemps(t *testing.T) {
 	reservations, err := c.readReservations()
 	if err != nil || len(reservations) != 0 {
 		t.Fatalf("interrupted write temp blocked reservations: %v %v", reservations, err)
+	}
+}
+
+func TestResumeReservationSwitchHolderMayReopenItsEarlierSession(t *testing.T) {
+	root := t.TempDir()
+	s, err := openStore(filepath.Join(root, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := identifyProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const job = "123e4567-e89b-42d3-a456-426614174070"
+	if _, err := createLifecycleRecord(t, s, job, "switch-holder", "exec-intent", &identity, &identity); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(s.root, "jobs", job)
+	manifest, _, err := s.load(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.Protocol = InteractiveProtocolVersion
+	if err := writeJSON(dir, "manifest.json", manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "initial-task.txt")); err != nil {
+		t.Fatal(err)
+	}
+	managed := interactiveManagedFixture(t)
+	if err := writeJSON(dir, "intent.json", InteractiveIntent{Schema: 1, Kind: "interactive", TerminalProfile: TransparentTerminalProfile, ArgvSHA256: strings.Repeat("a", 64), NativePi: &managed}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(dir, "role.json", JobRole{Schema: 1, Role: "standalone"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeBytes(dir, "launch-argv.json", []byte(`{"schema":1,"argv":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	earlier := resumeFixture(t, filepath.Join(root, "earlier"), "native-earlier")
+	current := resumeFixture(t, filepath.Join(root, "current"), "native-current")
+	now := time.Now().UTC()
+	const generation = "123e4567-e89b-42d3-a456-426614174071"
+	observe := func(target savedpi.Snapshot) NativeSessionObservation {
+		return NativeSessionObservation{Schema: 1, JobID: job, Owner: manifest.Owner, SessionID: target.NativeID, Generation: generation, Process: identity, UpdatedAt: now, SessionFile: target.CanonicalFile, Cwd: target.Cwd, State: "persisted", File: &NativeFileIdentity{Device: target.Device, Inode: target.Inode}, HeaderID: target.NativeID}
+	}
+	status := SessionStatus{Protocol: 1, LaunchProtocol: InteractiveProtocolVersion, JobID: job, Owner: manifest.Owner, SessionID: current.NativeID, Generation: generation, PID: identity.PID, UpdatedAt: now.UnixMilli(), Activity: "idle"}
+	if err := writeJSON(dir, "session.json", status); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(dir, "native-session.json", observe(current)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(dir, "native-session-history.json", nativeHistory{Schema: 1, Observations: []NativeSessionObservation{observe(earlier), observe(current)}}); err != nil {
+		t.Fatal(err)
+	}
+	c := &Coordinator{store: s}
+	holder := SessionTarget{ID: job, SessionID: current.NativeID, Generation: generation, Pane: identity}
+	if err := c.rejectOwnedHolders(earlier, &holder); err != nil {
+		t.Fatalf("holder could not reopen its own earlier session: %v", err)
+	}
+	if err := c.rejectOwnedHolders(earlier, nil); err == nil {
+		t.Fatal("another caller reopened a live holder's earlier session")
+	}
+	other := holder
+	other.ID = "123e4567-e89b-42d3-a456-426614174072"
+	if err := c.rejectOwnedHolders(earlier, &other); err == nil {
+		t.Fatal("a different holder job reopened a live holder's earlier session")
+	}
+	if err := c.rejectOwnedHolders(current, &holder); err == nil {
+		t.Fatal("holder reopened its current session")
 	}
 }

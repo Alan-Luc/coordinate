@@ -44,6 +44,8 @@ interface ActiveSession {
   nativeSession?: NativeSessionObservation;
 }
 
+export type ReserveSwitch = (request: { target: { id: string; session_id: string; generation: string; pane: ProcessIdentity }; session_file: string }) => Promise<unknown>;
+
 export interface SessionController {
   publishStatus(): Promise<SessionStatus | undefined>;
   report(summary: string, attention?: string | null): Promise<SessionStatus | undefined>;
@@ -73,7 +75,7 @@ async function pathMissing(path: string): Promise<boolean> {
   try { await lstat(path); return false; }
   catch (error) { return record(error) && error.code === "ENOENT"; }
 }
-interface SessionHeaderObservation { id: string; device: number; inode: number }
+interface SessionHeaderObservation { id: string; device: number; inode: number; cwd?: string }
 interface NativeSessionObservation {
   schema: 1;
   job_id: string;
@@ -107,7 +109,7 @@ async function supportedSessionHeader(path: string): Promise<SessionHeaderObserv
     if (!record(header) || header.type !== "session" || header.version !== 3 || typeof header.id !== "string" || !nativeSessionIdPattern.test(header.id)) throw new Error("native session header is unsupported");
     const after = await lstat(path);
     if (after.dev !== info.dev || after.ino !== info.ino || after.isSymbolicLink()) throw new Error("native session path changed while observed");
-    return { id: header.id, device: info.dev, inode: info.ino };
+    return { id: header.id, device: info.dev, inode: info.ino, ...(typeof header.cwd === "string" ? { cwd: header.cwd } : {}) };
   } finally { await handle.close(); }
 }
 async function observeNativeSession(current: ActiveSession): Promise<NativeSessionObservation> {
@@ -365,8 +367,9 @@ function observePrompt(kind: string, title?: string): ObservedPrompt {
   return { kind, ...(title ? { title: Array.from(title).slice(0, 256).join("") } : {}) };
 }
 
-export function registerSessionControl(pi: Pick<ExtensionAPI, "on" | "sendUserMessage">): SessionController {
+export function registerSessionControl(pi: Pick<ExtensionAPI, "on" | "sendUserMessage">, reserveSwitch?: ReserveSwitch): SessionController {
   let active: ActiveSession | undefined;
+  let reservedSwitch: SavedResumeTarget | undefined;
   const update = (change: (status: SessionStatus) => void): Promise<void> => {
     if (!active) return Promise.resolve();
     change(active.status);
@@ -387,12 +390,16 @@ export function registerSessionControl(pi: Pick<ExtensionAPI, "on" | "sendUserMe
     });
     return current.writes;
   };
-  pi.on("session_start", async (_event, context) => {
+  pi.on("session_start", async (event, context) => {
     if (active) { const previous = active; await shutdown(previous); if (active === previous) active = undefined; }
+    const switched = reservedSwitch;
+    reservedSwitch = undefined;
     const inherited = await verifyInheritedJob();
     if (!inherited) return;
-    try { if (inherited.resumeTarget && !(await allowsSavedResume(inherited.resumeTarget, inherited, context))) return; }
-    catch { return; }
+    try {
+      if (inherited.resumeTarget && !(await allowsSavedResume(inherited.resumeTarget, inherited, context))) return;
+      if (inherited.protocol === "2" && event.reason === "resume" && (!switched || !(await matchesSavedResume(switched, context)))) return;
+    } catch { return; }
     const sessionId = context.sessionManager.getSessionId();
     if (!sessionId) return;
     const generation = randomUUID();
@@ -416,8 +423,29 @@ export function registerSessionControl(pi: Pick<ExtensionAPI, "on" | "sendUserMe
   pi.on("agent_settled", () => { void update((status) => { updateObservedActivity(status, "idle"); }); });
   pi.on("ui_prompt_start", (event) => { void update((status) => { updateObservedPrompt(status, observePrompt(event.kind, event.title)); }); });
   pi.on("ui_prompt_end", () => { void update((status) => { updateObservedPrompt(status, undefined); }); });
-  pi.on("session_before_switch", async (event) => {
-    if (active?.protocol === "2" && event.reason === "resume") return { cancel: true };
+  pi.on("session_before_switch", async (event, context) => {
+    const current = active;
+    if (current?.protocol !== "2" || event.reason !== "resume") return;
+    const notify = (message: string) => { try { if (context.hasUI) context.ui.notify(message, "warning"); } catch {} };
+    const file = event.targetSessionFile;
+    if (!reserveSwitch || !file || !context.hasUI || current.stopping || current.persistenceFailed) {
+      notify("Resume is unavailable in this Coordinate session.");
+      return { cancel: true };
+    }
+    try {
+      const header = await supportedSessionHeader(file);
+      if (!header) throw new Error("saved session file is missing");
+      const answer = await context.ui.input(`Resume saved Pi conversation?\nFile: ${file}\nNative ID: ${header.id}\nProject: ${header.cwd ?? "unknown"}\nKnown live writers are refused. Other Pi instances and state roots cannot be excluded.\nClose every other writer of this conversation. Type RESUME to confirm`, "RESUME");
+      if (answer !== "RESUME") { notify("Resume cancelled."); return { cancel: true }; }
+      if (active !== current || current.stopping) throw new Error("session changed during confirmation");
+      const reserved = await reserveSwitch({ target: { id: current.status.job_id, session_id: current.sessionId, generation: current.generation, pane: current.pane }, session_file: file });
+      if (!validSavedResumeTarget(reserved) || reserved.native_id !== header.id) throw new Error("Coordinate returned an invalid reservation");
+      reservedSwitch = reserved;
+      return undefined;
+    } catch (error) {
+      notify(`Resume refused: ${error instanceof Error ? error.message : "reservation failed"}`);
+      return { cancel: true };
+    }
   });
   pi.on("session_before_fork", async (_event, context) => {
     const current = active;
