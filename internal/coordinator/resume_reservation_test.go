@@ -107,8 +107,14 @@ func TestResumeReservationSameHolderRetryRequiresSameEpochAndFingerprint(t *test
 		}
 		changed := holder
 		changed.Generation = "123e4567-e89b-42d3-a456-426614174095"
-		if _, e = c.reserveSavedSessionLocked(context.Background(), "", "", nil, &changed, snapshot); e == nil {
-			t.Fatal("changed holder epoch reused reservation")
+		fresh, e := c.reserveSavedSessionLocked(context.Background(), "", "", nil, &changed, snapshot)
+		if e != nil || fresh.OperationID == reservation.OperationID {
+			t.Fatalf("changed epoch of the same process must get a fresh reservation: %+v %v", fresh, e)
+		}
+		otherProcess := holder
+		otherProcess.Pane.StartSec++
+		if _, e = c.reserveSavedSessionLocked(context.Background(), "", "", nil, &otherProcess, snapshot); e == nil {
+			t.Fatal("a different process birth reused the holder's reservation")
 		}
 	})
 }
@@ -574,4 +580,63 @@ func TestResumeReservationSwitchHolderMayReopenItsEarlierSession(t *testing.T) {
 	if err := c.rejectOwnedHolders(current, &holder); err == nil {
 		t.Fatal("holder reopened its current session")
 	}
+}
+
+func TestResumeReservationSameProcessMayReturnToItsReservedSessions(t *testing.T) {
+	root := t.TempDir()
+	s, err := openStore(filepath.Join(root, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Coordinator{store: s}
+	identity, err := identifyProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const job = "123e4567-e89b-42d3-a456-426614174060"
+	launched := resumeFixture(t, filepath.Join(root, "launched"), "native-launched")
+	target := resumeFixture(t, filepath.Join(root, "target"), "native-target")
+	if err := c.ensureReservationRoot(); err != nil {
+		t.Fatal(err)
+	}
+	initial := ResumeReservation{Schema: 1, OperationID: "123e4567-e89b-42d3-a456-426614174061", Target: launched, Phase: "launched", Initial: &ResumeLaunchActor{JobID: job, Name: "return-test", Launcher: identity, Process: &identity}}
+	if err := writeJSON(c.reservationRoot(), initial.OperationID+".json", initial); err != nil {
+		t.Fatal(err)
+	}
+	first := SessionTarget{ID: job, SessionID: launched.NativeID, Generation: "123e4567-e89b-42d3-a456-426614174062", Pane: identity}
+	withResumeLock(t, c, func() {
+		if _, err := c.reserveSavedSessionLocked(context.Background(), "", "", nil, &first, target); err != nil {
+			t.Fatalf("launched -> target: %v", err)
+		}
+	})
+	if err := os.WriteFile(target.CanonicalFile, append(mustRead(t, target.CanonicalFile), []byte(`{"type":"message","id":"entry2","parentId":"entry1","timestamp":"2026-10-29T00:00:01Z","message":{"role":"user","content":"more","timestamp":1793232001000}}`+"\n")...), 0644); err != nil {
+		t.Fatal(err)
+	}
+	grown, err := savedpi.Validate(target.CanonicalFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := SessionTarget{ID: job, SessionID: target.NativeID, Generation: "123e4567-e89b-42d3-a456-426614174063", Pane: identity}
+	withResumeLock(t, c, func() {
+		if _, err := c.reserveSavedSessionLocked(context.Background(), "", "", nil, &second, launched); err != nil {
+			t.Fatalf("return to launch session: %v", err)
+		}
+		if _, err := c.reserveSavedSessionLocked(context.Background(), "", "", nil, &second, grown); err != nil {
+			t.Fatalf("return to grown earlier switch target: %v", err)
+		}
+		other := second
+		other.ID = "123e4567-e89b-42d3-a456-426614174064"
+		if _, err := c.reserveSavedSessionLocked(context.Background(), "", "", nil, &other, grown); err == nil {
+			t.Fatal("another job reused this process's reservation")
+		}
+	})
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
 }

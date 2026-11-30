@@ -252,6 +252,9 @@ func (c *Coordinator) reserveSavedSessionLocked(ctx context.Context, jobID, name
 				retry = &candidate
 				continue
 			}
+			if holder != nil && reservedBySameProcess(*r, *holder) {
+				continue
+			}
 			return ResumeReservation{}, errors.New("saved session conflicts with an existing reservation")
 		}
 	}
@@ -293,6 +296,13 @@ func (c *Coordinator) reserveSavedSessionLocked(ctx context.Context, jobID, name
 		return ResumeReservation{}, err
 	}
 	return r, nil
+}
+
+func reservedBySameProcess(r ResumeReservation, holder SessionTarget) bool {
+	if r.Switch != nil {
+		return r.Switch.Holder.ID == holder.ID && sameIdentity(r.Switch.Holder.Pane, holder.Pane)
+	}
+	return r.Initial.JobID == holder.ID && r.Initial.Process != nil && sameIdentity(*r.Initial.Process, holder.Pane)
 }
 
 func (c *Coordinator) reservationBirthEnded(r ResumeReservation) (bool, error) {

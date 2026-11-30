@@ -374,7 +374,8 @@ export function registerCoordinator(pi: Pick<ExtensionAPI, "registerTool">, mana
 export default function (pi: ExtensionAPI): void {
   const controller = registerSessionControl(pi, async (request) => {
     const outcome = await runCli(await findExecutable(), ["_reserve-switch", "--json"], process.cwd(), `${JSON.stringify(request)}\n`);
-    const result: unknown = JSON.parse(outcome.stdout);
+    let result: unknown;
+    try { result = JSON.parse(outcome.stdout); } catch { throw new Error("Coordinate reservation failed"); }
     if (outcome.code === 0 && Value.Check(Type.Object({ operation_id: Type.String(), target: Type.Unknown() }, strict), result)) return result.target;
     throw new Error(Value.Check(errorSchema, result) ? result.error.message : "Coordinate reservation failed");
   });
