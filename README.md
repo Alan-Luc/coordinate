@@ -86,8 +86,7 @@ Support limits:
   Pi's server make Enter/control fail closed. They are not removed automatically.
 - Enter must run outside tmux, including the wrapper's hidden runtime. From a
   wrapped Pi's tools, open another ordinary Kitty window instead; no nested or
-  automatic GUI attachment is attempted. In-app resume/import remain cancelled;
-  CLI resume does not enable them.
+  automatic GUI attachment is attempted. In-app import remains cancelled.
 
 Native quit really exits. A successful detach is not Pi completion; early-exit
 status and bounded diagnostics are reported only after owned-process proof.
@@ -121,6 +120,11 @@ Coordinate refuses known active/unknown holders and concurrent reservations.
 It cannot detect every unmanaged Pi or another coordinator state root. Closing a
 wrapped terminal does not stop Pi: use `coordinate list` and `coordinate enter NAME`
 to reconnect to a still-running session instead of opening a second writer.
+
+Inside a wrapped Pi, native `/resume` applies the same checks. Pi asks you to
+type `RESUME`, then Coordinate reserves the conversation before Pi opens it. A
+refusal leaves the current conversation open and shows the reason. A wrapped Pi
+may return to a conversation it held earlier.
 
 Resume preserves the native ID, existing saved project directory and history;
 it starts no model turn. Enrolled and formerly enrolled manager conversations
