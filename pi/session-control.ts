@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, realpath, rename, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, realpath, rename, unlink } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -255,6 +255,18 @@ async function allowsSavedResume(target: SavedResumeTarget, inherited: { id: str
   return history.observations.some((previous) => previous.job_id === inherited.id && previous.owner === inherited.owner && sameProcessIdentity(previous.process, inherited.pane) && previous.state === "persisted" && previous.session_file === target.canonical_file && previous.session_id === target.native_id && previous.header_id === target.native_id && previous.cwd === target.cwd && previous.file?.device === target.device && previous.file?.inode === target.inode);
 }
 
+async function reservedSwitchMatches(inherited: { id: string; directory: string; pane: ProcessIdentity }, context: ExtensionContext): Promise<boolean> {
+  const directory = join(dirname(dirname(inherited.directory)), "resume-reservations");
+  if (!(await privateDirectory(directory))) return false;
+  for (const name of await readdir(directory)) {
+    if (!name.endsWith(".json") || !uuidPattern.test(name.slice(0, -5))) continue;
+    const reservation = await privateRecord(join(directory, name)).catch(() => undefined);
+    if (!record(reservation) || reservation.schema !== 1 || reservation.phase !== "reserved" || !record(reservation.switch) || !record(reservation.switch.holder) || reservation.switch.holder.id !== inherited.id || !validProcessIdentity(reservation.switch.holder.pane) || !sameProcessIdentity(reservation.switch.holder.pane, inherited.pane) || !validSavedResumeTarget(reservation.target)) continue;
+    if (await matchesSavedResume(reservation.target, context)) return true;
+  }
+  return false;
+}
+
 export async function verifyInheritedJob(): Promise<{ id: string; owner: string; socketPath: string; directory: string; requestsPath: string; protocol: "1" | "2"; pane: ProcessIdentity; resumeTarget?: SavedResumeTarget } | undefined> {
   const id = process.env.AC_JOB;
   const owner = process.env.AC_OWNER;
@@ -369,7 +381,6 @@ function observePrompt(kind: string, title?: string): ObservedPrompt {
 
 export function registerSessionControl(pi: Pick<ExtensionAPI, "on" | "sendUserMessage">, reserveSwitch?: ReserveSwitch): SessionController {
   let active: ActiveSession | undefined;
-  let reservedSwitch: SavedResumeTarget | undefined;
   const update = (change: (status: SessionStatus) => void): Promise<void> => {
     if (!active) return Promise.resolve();
     change(active.status);
@@ -392,13 +403,11 @@ export function registerSessionControl(pi: Pick<ExtensionAPI, "on" | "sendUserMe
   };
   pi.on("session_start", async (event, context) => {
     if (active) { const previous = active; await shutdown(previous); if (active === previous) active = undefined; }
-    const switched = reservedSwitch;
-    reservedSwitch = undefined;
     const inherited = await verifyInheritedJob();
     if (!inherited) return;
     try {
       if (inherited.resumeTarget && !(await allowsSavedResume(inherited.resumeTarget, inherited, context))) return;
-      if (inherited.protocol === "2" && event.reason === "resume" && (!switched || !(await matchesSavedResume(switched, context)))) return;
+      if (inherited.protocol === "2" && event.reason === "resume" && !(await reservedSwitchMatches(inherited, context))) return;
     } catch { return; }
     const sessionId = context.sessionManager.getSessionId();
     if (!sessionId) return;
@@ -440,7 +449,6 @@ export function registerSessionControl(pi: Pick<ExtensionAPI, "on" | "sendUserMe
       if (active !== current || current.stopping) throw new Error("session changed during confirmation");
       const reserved = await reserveSwitch({ target: { id: current.status.job_id, session_id: current.sessionId, generation: current.generation, pane: current.pane }, session_file: file });
       if (!validSavedResumeTarget(reserved) || reserved.native_id !== header.id) throw new Error("Coordinate returned an invalid reservation");
-      reservedSwitch = reserved;
       return undefined;
     } catch (error) {
       notify(`Resume refused: ${error instanceof Error ? error.message : "reservation failed"}`);

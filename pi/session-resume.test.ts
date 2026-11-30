@@ -48,6 +48,15 @@ async function savedSession(root: string, sessionId: string) {
   return { file, snapshot, context: { cwd: root, sessionManager: { getSessionId: () => sessionId, getSessionFile: () => file } } };
 }
 
+function durableReserver(root: string, snapshot: object): ReserveSwitch {
+  return async (request) => {
+    const operation = randomUUID();
+    await mkdir(join(root, "resume-reservations"), { mode: 0o700 }).catch(() => undefined);
+    await writeFile(join(root, "resume-reservations", `${operation}.json`), JSON.stringify({ schema: 1, operation_id: operation, target: snapshot, phase: "reserved", switch: { holder: request.target } }), { mode: 0o600 });
+    return snapshot;
+  };
+}
+
 function harness(reserveSwitch?: ReserveSwitch) {
   const listeners = new Map<string, (...args: unknown[]) => unknown>();
   const pi: Pick<ExtensionAPI, "on" | "sendUserMessage"> = {
@@ -74,7 +83,8 @@ test("confirmed in-Pi resume reserves the target and activates control only on t
     const current = await savedSession(job.root, "current-session");
     const target = await savedSession(job.root, "target-session");
     const requests: unknown[] = [];
-    const { controller, emit } = harness(async (request) => { requests.push(request); return target.snapshot; });
+    const reserve = durableReserver(job.root, target.snapshot);
+    const { controller, emit } = harness(async (request) => { requests.push(request); return reserve(request); });
     await emit("session_start", { reason: "startup" }, current.context);
     const before = controller.status();
     assert.ok(before);
@@ -84,9 +94,11 @@ test("confirmed in-Pi resume reserves the target and activates control only on t
     assert.match(dialog.prompts[0] ?? "", /target-session/);
     assert.match(dialog.prompts[0] ?? "", new RegExp(job.root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     await emit("session_shutdown");
-    await emit("session_start", { reason: "resume" }, target.context);
-    assert.equal(controller.status()?.session_id, "target-session");
-    await emit("session_shutdown");
+    const reloaded = harness(durableReserver(job.root, target.snapshot));
+    await reloaded.emit("session_start", { reason: "resume" }, target.context);
+    assert.equal(controller.status(), undefined);
+    assert.equal(reloaded.controller.status()?.session_id, "target-session", "Pi reloads extensions on switch; the reservation must survive the reload");
+    await reloaded.emit("session_shutdown");
   } finally { await job.cleanup(); }
 });
 
@@ -95,14 +107,15 @@ test("resumed session that differs from the reservation stays uncontrollable", a
   try {
     const current = await savedSession(job.root, "current-session");
     const target = await savedSession(job.root, "target-session");
-    const { controller, emit } = harness(async () => target.snapshot);
+    const unreserved = await savedSession(job.root, "unreserved-session");
+    const { controller, emit } = harness(durableReserver(job.root, target.snapshot));
     await emit("session_start", { reason: "startup" }, current.context);
     assert.equal(await emit("session_before_switch", { reason: "resume", targetSessionFile: target.file }, { ...current.context, ...ui("RESUME") }), undefined);
     await emit("session_shutdown");
     await emit("session_start", { reason: "resume" }, { ...target.context, cwd: join(job.root, "jobs") });
-    assert.equal(controller.status(), undefined);
-    await emit("session_start", { reason: "resume" }, target.context);
-    assert.equal(controller.status(), undefined, "a reservation is consumed by one session start");
+    assert.equal(controller.status(), undefined, "cwd override must not activate control");
+    await emit("session_start", { reason: "resume" }, unreserved.context);
+    assert.equal(controller.status(), undefined, "an unreserved resumed session must not activate control");
   } finally { await job.cleanup(); }
 });
 
