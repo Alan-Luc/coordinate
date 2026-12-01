@@ -444,8 +444,8 @@ export function registerSessionControl(pi: Pick<ExtensionAPI, "on" | "sendUserMe
     try {
       const header = await supportedSessionHeader(file);
       if (!header) throw new Error("saved session file is missing");
-      const answer = await context.ui.input(`Resume saved Pi conversation?\nFile: ${file}\nNative ID: ${header.id}\nProject: ${header.cwd ?? "unknown"}\nKnown live writers are refused. Other Pi instances and state roots cannot be excluded.\nClose every other writer of this conversation. Type RESUME to confirm`, "RESUME");
-      if (answer !== "RESUME") { notify("Resume cancelled."); return { cancel: true }; }
+      const confirmed = await context.ui.confirm("Resume saved Pi conversation?", `File: ${file}\nNative ID: ${header.id}\nProject: ${header.cwd ?? "unknown"}\nKnown live writers are refused. Other Pi instances and state roots cannot be excluded.\nClose every other writer of this conversation.`);
+      if (!confirmed) { notify("Resume cancelled."); return { cancel: true }; }
       if (active !== current || current.stopping) throw new Error("session changed during confirmation");
       const reserved = await reserveSwitch({ target: { id: current.status.job_id, session_id: current.sessionId, generation: current.generation, pane: current.pane }, session_file: file });
       if (!validSavedResumeTarget(reserved) || reserved.native_id !== header.id) throw new Error("Coordinate returned an invalid reservation");

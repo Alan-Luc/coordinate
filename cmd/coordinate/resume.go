@@ -31,7 +31,8 @@ func resumePath(path string) (string, error) {
 
 func readResumeConfirmation(input io.Reader) bool {
 	answer, err := bufio.NewReader(io.LimitReader(input, 256)).ReadString('\n')
-	return err == nil && strings.TrimSuffix(strings.TrimSuffix(answer, "\n"), "\r") == "RESUME"
+	answer = strings.ToLower(strings.TrimSpace(answer))
+	return err == nil && (answer == "y" || answer == "yes")
 }
 
 func confirmSavedResume(snapshot savedpi.Snapshot) (bool, error) {
@@ -43,7 +44,7 @@ func confirmSavedResume(snapshot savedpi.Snapshot) (bool, error) {
 	if _, _, err := coordinator.TerminalSize(int(terminal.Fd())); err != nil {
 		return false, fmt.Errorf("resume requires controlling-terminal confirmation")
 	}
-	if _, err := fmt.Fprintf(terminal, "Resume saved Pi conversation?\nFile: %q\nNative ID: %q\nProject: %q\nKnown live writers are refused. Other Pi instances and state roots cannot be excluded.\nClose every other writer of this conversation. Type RESUME to confirm: ", snapshot.CanonicalFile, snapshot.NativeID, snapshot.Cwd); err != nil {
+	if _, err := fmt.Fprintf(terminal, "Resume saved Pi conversation?\nFile: %q\nNative ID: %q\nProject: %q\nKnown live writers are refused. Other Pi instances and state roots cannot be excluded.\nClose every other writer of this conversation. Resume? [y/N]: ", snapshot.CanonicalFile, snapshot.NativeID, snapshot.Cwd); err != nil {
 		return false, err
 	}
 	confirmed := readResumeConfirmation(terminal)

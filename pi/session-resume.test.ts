@@ -71,10 +71,10 @@ function harness(reserveSwitch?: ReserveSwitch) {
   return { controller, emit };
 }
 
-function ui(answer: string | undefined) {
+function ui(answer: boolean) {
   const prompts: string[] = [];
   const notifications: string[] = [];
-  return { prompts, notifications, hasUI: true, ui: { input: async (title: string) => { prompts.push(title); return answer; }, notify: (message: string) => { notifications.push(message); } } };
+  return { prompts, notifications, hasUI: true, ui: { confirm: async (title: string, message: string) => { prompts.push(`${title}\n${message}`); return answer; }, notify: (message: string) => { notifications.push(message); } } };
 }
 
 test("confirmed in-Pi resume reserves the target and activates control only on the reserved session", async () => {
@@ -88,7 +88,7 @@ test("confirmed in-Pi resume reserves the target and activates control only on t
     await emit("session_start", { reason: "startup" }, current.context);
     const before = controller.status();
     assert.ok(before);
-    const dialog = ui("RESUME");
+    const dialog = ui(true);
     assert.equal(await emit("session_before_switch", { reason: "resume", targetSessionFile: target.file }, { ...current.context, ...dialog }), undefined);
     assert.deepEqual(requests, [{ target: { id: job.id, session_id: "current-session", generation: before.generation, pane: job.pane }, session_file: target.file }]);
     assert.match(dialog.prompts[0] ?? "", /target-session/);
@@ -110,7 +110,7 @@ test("resumed session that differs from the reservation stays uncontrollable", a
     const unreserved = await savedSession(job.root, "unreserved-session");
     const { controller, emit } = harness(durableReserver(job.root, target.snapshot));
     await emit("session_start", { reason: "startup" }, current.context);
-    assert.equal(await emit("session_before_switch", { reason: "resume", targetSessionFile: target.file }, { ...current.context, ...ui("RESUME") }), undefined);
+    assert.equal(await emit("session_before_switch", { reason: "resume", targetSessionFile: target.file }, { ...current.context, ...ui(true) }), undefined);
     await emit("session_shutdown");
     await emit("session_start", { reason: "resume" }, { ...target.context, cwd: join(job.root, "jobs") });
     assert.equal(controller.status(), undefined, "cwd override must not activate control");
@@ -120,10 +120,9 @@ test("resumed session that differs from the reservation stays uncontrollable", a
 });
 
 for (const [name, answer, reserve, expectedNotice] of [
-  ["declined confirmation", "resume", async () => { throw new Error("must not reserve"); }, /cancelled/i],
-  ["dismissed confirmation", undefined, async () => { throw new Error("must not reserve"); }, /cancelled/i],
-  ["coordinator refusal", "RESUME", async () => { throw new Error("saved session conflicts with an owned current holder"); }, /owned current holder/],
-  ["malformed reservation", "RESUME", async () => ({ canonical_file: "relative" }), /refused/i],
+  ["declined confirmation", false, async () => { throw new Error("must not reserve"); }, /cancelled/i],
+  ["coordinator refusal", true, async () => { throw new Error("saved session conflicts with an owned current holder"); }, /owned current holder/],
+  ["malformed reservation", true, async () => ({ canonical_file: "relative" }), /refused/i],
 ] as const) {
   test(`in-Pi resume cancels on ${name} and keeps the current session controllable`, async () => {
     const job = await protocol2Job();
@@ -155,7 +154,7 @@ test("in-Pi resume cancels without UI or without a coordinator reserver", async 
     await withReserver.emit("session_shutdown");
     const withoutReserver = harness();
     await withoutReserver.emit("session_start", { reason: "startup" }, current.context);
-    assert.deepEqual(await withoutReserver.emit("session_before_switch", { reason: "resume", targetSessionFile: target.file }, { ...current.context, ...ui("RESUME") }), { cancel: true });
+    assert.deepEqual(await withoutReserver.emit("session_before_switch", { reason: "resume", targetSessionFile: target.file }, { ...current.context, ...ui(true) }), { cancel: true });
     await withoutReserver.emit("session_shutdown");
   } finally { await job.cleanup(); }
 });

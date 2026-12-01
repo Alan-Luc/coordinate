@@ -115,14 +115,14 @@ resource and name overrides are not supported on this path. Session IDs/prefixes
 it does not provide the wrapper's persistence or writer checks.
 
 Before launch, Coordinate displays the exact file, native ID and saved project.
-Close every other writer of that conversation, then type `RESUME` in the terminal.
+Close every other writer of that conversation, then answer `y` in the terminal.
 Coordinate refuses known active/unknown holders and concurrent reservations.
 It cannot detect every unmanaged Pi or another coordinator state root. Closing a
 wrapped terminal does not stop Pi: use `coordinate list` and `coordinate enter NAME`
 to reconnect to a still-running session instead of opening a second writer.
 
 Inside a wrapped Pi, native `/resume` applies the same checks. Pi asks you to
-type `RESUME`, then Coordinate reserves the conversation before Pi opens it. A
+confirm with Yes or No, then Coordinate reserves the conversation before Pi opens it. A
 refusal leaves the current conversation open and shows the reason. A wrapped Pi
 may return to a conversation it held earlier.
 

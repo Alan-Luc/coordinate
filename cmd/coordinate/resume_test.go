@@ -11,14 +11,18 @@ func TestReadResumeConfirmation(t *testing.T) {
 		input string
 		want  bool
 	}{
-		{"RESUME\n", true},
-		{"RESUME\r\n", true},
+		{"y\n", true},
+		{"Y\n", true},
+		{"yes\n", true},
+		{" Yes \r\n", true},
 		{"", false},
-		{"RESUME", false},
-		{"resume\n", false},
-		{"yes\n", false},
-		{"RESUME extra\n", false},
-		{strings.Repeat("R", 300) + "\n", false},
+		{"\n", false},
+		{"y", false},
+		{"n\n", false},
+		{"no\n", false},
+		{"RESUME\n", false},
+		{"yes please\n", false},
+		{strings.Repeat("y", 300) + "\n", false},
 	} {
 		if got := readResumeConfirmation(strings.NewReader(scenario.input)); got != scenario.want {
 			t.Errorf("confirmation %q = %v, want %v", scenario.input, got, scenario.want)
