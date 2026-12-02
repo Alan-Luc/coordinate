@@ -658,6 +658,7 @@ func TestResumeReservationLiveLegacyJobBlocksOnlyItsCurrentSession(t *testing.T)
 		{name: "stale status refuses", status: func(_ savedpi.Snapshot, s *SessionStatus) { s.UpdatedAt = time.Now().Add(-time.Minute).UnixMilli() }},
 		{name: "missing status refuses", noFile: true},
 		{name: "status from another job refuses", status: func(_ savedpi.Snapshot, s *SessionStatus) { s.JobID = "123e4567-e89b-42d3-a456-426614174071" }},
+		{name: "status from another owner refuses", status: func(_ savedpi.Snapshot, s *SessionStatus) { s.Owner = "0123456789abcdef" }},
 		{name: "status from another process refuses", status: func(_ savedpi.Snapshot, s *SessionStatus) { s.PID = identity.PID + 1 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -678,7 +679,7 @@ func TestResumeReservationLiveLegacyJobBlocksOnlyItsCurrentSession(t *testing.T)
 				}
 			}
 			err = (&Coordinator{store: s}).rejectOwnedHolders(target, nil)
-			if (err == nil) != tc.allowed {
+			if tc.allowed != (err == nil) || err != nil && !strings.Contains(err.Error(), "legacy worker legacy-worker may hold the saved session") {
 				t.Fatalf("rejectOwnedHolders() = %v, want allowed=%v", err, tc.allowed)
 			}
 		})
