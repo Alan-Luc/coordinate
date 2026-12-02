@@ -42,13 +42,14 @@ const (
 )
 
 type resultMsg struct {
-	operation  operation
-	jobs       []coordinator.JobFacts
-	job        coordinator.JobFacts
-	err        error
-	generation uint64
-	inbox      *coordinator.CommunicationDiagnostics
-	inboxErr   error
+	operation   operation
+	jobs        []coordinator.JobFacts
+	job         coordinator.JobFacts
+	err         error
+	generation  uint64
+	inbox       *coordinator.CommunicationDiagnostics
+	inboxErr    error
+	unsupported []coordinator.UnsupportedJob
 }
 type attachMsg struct {
 	cmd *exec.Cmd
@@ -116,6 +117,7 @@ type model struct {
 	viewGeneration uint64
 	communication  coordinator.CommunicationDiagnostics
 	inboxError     bool
+	unsupported    []coordinator.UnsupportedJob
 	loadError      string
 }
 
@@ -140,7 +142,7 @@ func (m model) loadGeneration(generation uint64) tea.Cmd {
 	return func() tea.Msg {
 		result, err := m.coordinator.List(m.ctx)
 		inbox, inboxErr := m.coordinator.CommunicationMessages(m.ctx, 0)
-		return resultMsg{operation: loadJobs, jobs: result.Jobs, err: err, generation: generation, inbox: &inbox, inboxErr: inboxErr}
+		return resultMsg{operation: loadJobs, jobs: result.Jobs, unsupported: result.Unsupported, err: err, generation: generation, inbox: &inbox, inboxErr: inboxErr}
 	}
 }
 
@@ -234,6 +236,7 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.loading = false
 			m.inboxError = message.inboxErr != nil
+			m.unsupported = message.unsupported
 			if message.inbox != nil && message.inboxErr == nil {
 				m.communication = *message.inbox
 			}
@@ -963,6 +966,9 @@ func (m model) renderFooter(narrow bool) string {
 	var lines []string
 	if m.communication.Pending > 0 || m.communication.Escalated > 0 {
 		lines = append(lines, fmt.Sprintf("Outstanding %d · escalated %d", m.communication.Pending, m.communication.Escalated))
+	}
+	for _, job := range m.unsupported {
+		lines = append(lines, renderLiteralText(fmt.Sprintf("Unsupported job %s: %s", job.ID, job.Reason)))
 	}
 	if m.inboxError {
 		lines = append(lines, "Communication unavailable")

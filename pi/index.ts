@@ -69,7 +69,7 @@ type Result = Static<typeof jobSchema> | Static<typeof listSchema> | Static<type
 export function normalizeRequest(args: ToolArguments): Request | Static<typeof errorSchema> {
   const { required, optional } = actionFields[args.action];
   const allowed = new Set<string>(["action", ...required, ...optional]);
-  const present = Object.entries(args).filter(([, value]) => value !== undefined);
+  const present = Object.entries(args).filter(([field, value]) => value !== undefined && !(value === "" && !allowed.has(field)));
   const missing = required.find((field) => args[field] === undefined);
   if (missing) return errorResult("invalid_request", `${args.action} requires ${missing}`);
   const foreign = present.find(([field]) => !allowed.has(field));

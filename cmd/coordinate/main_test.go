@@ -122,3 +122,11 @@ func inputFile(t *testing.T, body string) *os.File {
 	}
 	return file
 }
+
+func TestPrintListShowsUnsupportedJobs(t *testing.T) {
+	var out bytes.Buffer
+	printList(&out, coordinator.ListResult{Unsupported: []coordinator.UnsupportedJob{{ID: "job-1", Reason: "schema 2"}}})
+	if !strings.Contains(out.String(), "job-1") || !strings.Contains(out.String(), "schema 2") {
+		t.Fatalf("unsupported job hidden: %q", out.String())
+	}
+}

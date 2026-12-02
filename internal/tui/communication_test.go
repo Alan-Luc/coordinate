@@ -53,3 +53,13 @@ func TestCommunicationFailureNeverLooksAllClear(t *testing.T) {
 		}
 	}
 }
+
+func TestUnsupportedJobsAreShownOnDashboard(t *testing.T) {
+	m := newModel(nil, nil)
+	m.width, m.height = 120, 24
+	updated, _ := m.Update(resultMsg{operation: loadJobs, unsupported: []coordinator.UnsupportedJob{{ID: "job-1", Reason: "schema 2"}}})
+	view := updated.(model).View()
+	if !strings.Contains(view, "Unsupported") || !strings.Contains(view, "job-1") {
+		t.Fatalf("unsupported job hidden: %q", view)
+	}
+}

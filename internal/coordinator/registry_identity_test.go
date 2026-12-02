@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -151,5 +152,31 @@ func TestListReportsFutureProtocolJobsAsUnsupportedBesideValidJobs(t *testing.T)
 	}
 	if _, _, err := s.load(futureID); err == nil {
 		t.Fatal("loading one specific unsupported job must keep failing")
+	}
+}
+
+func TestLoadClassifiesFutureSchemaWithUnknownFieldsAsUnsupported(t *testing.T) {
+	s, err := openStore(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "123e4567-e89b-42d3-a456-426614174002"
+	if _, err := createLifecycleRecord(t, s, id, "future-worker", "preexec", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(s.root, "jobs", id)
+	future := []byte(`{"schema":2,"protocol":"99","brand_new_field":true}` + "\n")
+	if err := writeBytes(dir, "manifest.json", future); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.load(id); !errors.Is(err, errUnsupportedJob) {
+		t.Fatalf("future schema with new fields must be unsupported, got %v", err)
+	}
+	corrupt := []byte(`{"schema":1,"protocol":` + "\n")
+	if err := writeBytes(dir, "manifest.json", corrupt); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.load(id); err == nil || errors.Is(err, errUnsupportedJob) {
+		t.Fatalf("corrupt current-schema record must stay invalid, got %v", err)
 	}
 }

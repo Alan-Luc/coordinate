@@ -711,6 +711,14 @@ test("flat arguments missing an action's required field are rejected with the fi
   assert.deepEqual(bound.executed, []);
 });
 
+test("empty strings for fields an action does not use are treated as absent", async () => {
+  const bound = bindTool({});
+  const result = await bound.run({ action: "list", id: "", name: "", text: "" });
+  assert.ok(!(isRecord(result) && isRecord(result.details) && isRecord(result.details.error)), "padded empty fields must not error");
+  const required = await bound.run({ action: "stop", id: "" });
+  assert.equal(errorCode(required), "invalid_id");
+});
+
 test("flat tool arguments rebuild the request without nested braces", async () => {
   const published: unknown[] = [];
   const text = "close brace } and {json: true} text";

@@ -157,9 +157,7 @@ func run(args []string, in *os.File, out, errOut io.Writer) int {
 			case coordinator.JobFacts:
 				printFacts(out, facts)
 			case coordinator.ListResult:
-				for _, job := range facts.Jobs {
-					printFacts(out, job)
-				}
+				printList(out, facts)
 			}
 		}
 		return 0
@@ -256,6 +254,15 @@ func run(args []string, in *os.File, out, errOut io.Writer) int {
 	}
 	return 2
 }
+func printList(out io.Writer, result coordinator.ListResult) {
+	for _, job := range result.Jobs {
+		printFacts(out, job)
+	}
+	for _, job := range result.Unsupported {
+		fmt.Fprintf(out, "unsupported %s: %s\n", job.ID, job.Reason)
+	}
+}
+
 func printFacts(out io.Writer, f coordinator.JobFacts) {
 	fmt.Fprintf(out, "%s %s launch=%s terminal=%s clients=%d readiness=%s outcome=%s\n  %s\n", f.Name, f.ID, f.Launch, f.Terminal, f.Clients, f.PiReadiness, f.TaskOutcome, f.NextAction)
 }

@@ -199,18 +199,43 @@ func (s *store) lock(ctx context.Context, rel string) (func(), error) {
 		}
 	}
 }
-func readJSON(path string, out interface{}) error {
+func readRecordBytes(path string) ([]byte, error) {
 	f, err := privateFile(path, unix.O_RDONLY)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, 65537))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(b) > 65536 {
-		return errors.New("record too large")
+		return nil, errors.New("record too large")
+	}
+	return b, nil
+}
+
+type versionHeader struct {
+	Schema   int    `json:"schema"`
+	Protocol string `json:"protocol"`
+}
+
+func readVersionHeader(path string) (versionHeader, error) {
+	var h versionHeader
+	b, err := readRecordBytes(path)
+	if err != nil {
+		return h, err
+	}
+	if err := json.Unmarshal(b, &h); err != nil {
+		return h, errors.New("invalid managed JSON record")
+	}
+	return h, nil
+}
+
+func readJSON(path string, out interface{}) error {
+	b, err := readRecordBytes(path)
+	if err != nil {
+		return err
 	}
 	d := json.NewDecoder(strings.NewReader(string(b)))
 	d.DisallowUnknownFields()
@@ -305,14 +330,22 @@ func (s *store) load(id string) (Manifest, Launch, error) {
 	if err := checkPrivateDir(p); err != nil {
 		return m, l, err
 	}
+	manifestHeader, err := readVersionHeader(filepath.Join(p, "manifest.json"))
+	if err != nil {
+		return m, l, err
+	}
+	launchHeader, err := readVersionHeader(filepath.Join(p, "launch.json"))
+	if err != nil {
+		return m, l, err
+	}
+	if manifestHeader.Schema != SchemaVersion || launchHeader.Schema != SchemaVersion || !supportedJobProtocol(manifestHeader.Protocol) {
+		return m, l, fmt.Errorf("%w: schema %d/%d, protocol %q", errUnsupportedJob, manifestHeader.Schema, launchHeader.Schema, manifestHeader.Protocol)
+	}
 	if err := readJSON(filepath.Join(p, "manifest.json"), &m); err != nil {
 		return m, l, err
 	}
 	if err := readJSON(filepath.Join(p, "launch.json"), &l); err != nil {
 		return m, l, err
-	}
-	if m.Schema != SchemaVersion || l.Schema != SchemaVersion || !supportedJobProtocol(m.Protocol) {
-		return m, l, fmt.Errorf("%w: schema %d/%d, protocol %q", errUnsupportedJob, m.Schema, l.Schema, m.Protocol)
 	}
 	if m.ID != id || m.Owner != s.token || m.BootID == "" || validateName(m.Name) != nil || (m.BootIDScheme != "" && m.BootIDScheme != BootIdentityScheme) || (m.BootIDScheme == BootIdentityScheme && !bootUUIDPattern.MatchString(m.BootID)) {
 		return m, l, errors.New("unknown or invalid job schema/ownership")
