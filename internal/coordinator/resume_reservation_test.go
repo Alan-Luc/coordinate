@@ -640,3 +640,47 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return body
 }
+
+func TestResumeReservationLiveLegacyJobBlocksOnlyItsCurrentSession(t *testing.T) {
+	const job = "123e4567-e89b-42d3-a456-426614174070"
+	identity, err := identifyProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		status  func(target savedpi.Snapshot, status *SessionStatus)
+		noFile  bool
+		allowed bool
+	}{
+		{name: "worker on another session allows resume", status: func(_ savedpi.Snapshot, s *SessionStatus) {}, allowed: true},
+		{name: "worker currently on the target refuses", status: func(target savedpi.Snapshot, s *SessionStatus) { s.SessionID = target.NativeID }},
+		{name: "stale status refuses", status: func(_ savedpi.Snapshot, s *SessionStatus) { s.UpdatedAt = time.Now().Add(-time.Minute).UnixMilli() }},
+		{name: "missing status refuses", noFile: true},
+		{name: "status from another job refuses", status: func(_ savedpi.Snapshot, s *SessionStatus) { s.JobID = "123e4567-e89b-42d3-a456-426614174071" }},
+		{name: "status from another process refuses", status: func(_ savedpi.Snapshot, s *SessionStatus) { s.PID = identity.PID + 1 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			s, err := openStore(filepath.Join(root, "state"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := createLifecycleRecord(t, s, job, "legacy-worker", "exec-intent", &identity, &identity); err != nil {
+				t.Fatal(err)
+			}
+			target := resumeFixture(t, filepath.Join(root, "target"), "native-target")
+			if !tc.noFile {
+				status := SessionStatus{Protocol: 1, JobID: job, Owner: s.token, SessionID: "ac-" + job, Generation: "123e4567-e89b-42d3-a456-426614174072", PID: identity.PID, UpdatedAt: time.Now().UnixMilli(), Activity: "idle"}
+				tc.status(target, &status)
+				if err := writeJSON(filepath.Join(s.root, "jobs", job), "session.json", status); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = (&Coordinator{store: s}).rejectOwnedHolders(target, nil)
+			if (err == nil) != tc.allowed {
+				t.Fatalf("rejectOwnedHolders() = %v, want allowed=%v", err, tc.allowed)
+			}
+		})
+	}
+}

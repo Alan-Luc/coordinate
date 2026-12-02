@@ -370,7 +370,10 @@ func (c *Coordinator) rejectOwnedHolders(target savedpi.Snapshot, holder *Sessio
 		}
 		if manifest.Protocol != InteractiveProtocolVersion {
 			if processStatus != ProcessEnded {
-				return errors.New("legacy owned runtime is an unknown saved-session holder")
+				status, statusErr := readSessionStatus(filepath.Join(c.store.root, "jobs", id, "session.json"), time.Now())
+				if statusErr != nil || launch.Pane == nil || status.JobID != id || status.Owner != manifest.Owner || status.PID != launch.Pane.PID || status.SessionID == target.NativeID {
+					return fmt.Errorf("live legacy worker %s may hold the saved session", manifest.Name)
+				}
 			}
 			continue
 		}
