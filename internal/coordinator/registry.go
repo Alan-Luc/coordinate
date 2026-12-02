@@ -280,6 +280,9 @@ func writeJSON(dir, name string, value interface{}) error {
 	}
 	return writeBytes(dir, name, append(b, '\n'))
 }
+
+var errUnsupportedJob = errors.New("unsupported job schema or protocol")
+
 func (s *store) load(id string) (Manifest, Launch, error) {
 	var m Manifest
 	var l Launch
@@ -308,7 +311,10 @@ func (s *store) load(id string) (Manifest, Launch, error) {
 	if err := readJSON(filepath.Join(p, "launch.json"), &l); err != nil {
 		return m, l, err
 	}
-	if m.Schema != SchemaVersion || l.Schema != SchemaVersion || m.ID != id || m.Owner != s.token || !supportedJobProtocol(m.Protocol) || m.BootID == "" || validateName(m.Name) != nil || (m.BootIDScheme != "" && m.BootIDScheme != BootIdentityScheme) || (m.BootIDScheme == BootIdentityScheme && !bootUUIDPattern.MatchString(m.BootID)) {
+	if m.Schema != SchemaVersion || l.Schema != SchemaVersion || !supportedJobProtocol(m.Protocol) {
+		return m, l, fmt.Errorf("%w: schema %d/%d, protocol %q", errUnsupportedJob, m.Schema, l.Schema, m.Protocol)
+	}
+	if m.ID != id || m.Owner != s.token || m.BootID == "" || validateName(m.Name) != nil || (m.BootIDScheme != "" && m.BootIDScheme != BootIdentityScheme) || (m.BootIDScheme == BootIdentityScheme && !bootUUIDPattern.MatchString(m.BootID)) {
 		return m, l, errors.New("unknown or invalid job schema/ownership")
 	}
 	if err := validateLaunchKind(p, m.Protocol); err != nil {

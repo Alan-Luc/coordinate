@@ -137,8 +137,14 @@ type Diagnostic struct {
 	Uncertain bool   `json:"uncertain"`
 }
 
+type UnsupportedJob struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason"`
+}
+
 type ListResult struct {
-	Jobs []JobFacts `json:"jobs"`
+	Jobs        []JobFacts       `json:"jobs"`
+	Unsupported []UnsupportedJob `json:"unsupported,omitempty"`
 }
 type ErrorResult struct {
 	Error Diagnostic `json:"error"`

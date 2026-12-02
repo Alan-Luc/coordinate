@@ -33,7 +33,7 @@ State what the worker must send back as its result.
 Example spawn request:
 
 ```json
-{"request":{"action":"spawn","name":"ticket-auth","cwd":"/repo/.harness/worktrees/ticket-auth","task":"## Objective\nAdd token refresh to the auth client.\n\n## Context\n- Source of truth: .harness/plans/2026-11-26-auth.md, slice 2.\n- Verified facts: the parser export is owned by worker ticket-parser.\n- Read first: src/auth/client.ts and the plan's slice 2.\n- Open questions: None.\n\n## Scope\nOwn src/auth/**. Do not edit src/parser/**.\n\n## Constraints\nDo not push. Ask through tell_manager if the parser API blocks you.\n\n## Done when\nTests in src/auth pass. Report the commit hash and changed paths."}}
+{"action":"spawn","name":"ticket-auth","cwd":"/repo/.harness/worktrees/ticket-auth","task":"## Objective\nAdd token refresh to the auth client.\n\n## Context\n- Source of truth: .harness/plans/2026-11-26-auth.md, slice 2.\n- Verified facts: the parser export is owned by worker ticket-parser.\n- Read first: src/auth/client.ts and the plan's slice 2.\n- Open questions: None.\n\n## Scope\nOwn src/auth/**. Do not edit src/parser/**.\n\n## Constraints\nDo not push. Ask through tell_manager if the parser API blocks you.\n\n## Done when\nTests in src/auth pass. Report the commit hash and changed paths."}
 ```
 
 ## Route requests between workers

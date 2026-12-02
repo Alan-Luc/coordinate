@@ -53,7 +53,7 @@ test("tool accepts only the small manager and worker action set", () => {
     { action: "tell_manager", kind: "question", text: "which fixture?" },
     { action: "tell_manager", kind: "blocker", text: "stuck" },
     { action: "tell_manager", kind: "result", text: "done" },
-  ]) assert.equal(Value.Check(tool.parameters, { request }), true, `${request.action} request should be accepted`);
+  ]) assert.equal(Value.Check(tool.parameters, request), true, `${request.action} request should be accepted`);
   for (const request of [
     { action: "start", name: "job", cwd: ".", task: "work" },
     { action: "report", summary: "working" },
@@ -68,7 +68,7 @@ test("tool accepts only the small manager and worker action set", () => {
     { action: "adopt", ids: [] },
     { action: "tell", id, text: "x", request_id: id },
     { action: "list", extra: true },
-  ]) assert.equal(Value.Check(tool.parameters, { request }), false, `${request.action} request should be rejected`);
+  ]) assert.equal(Value.Check(tool.parameters, request), false, `${request.action} request should be rejected`);
 });
 
 test("control protocol strictly bounds UTF-8 text and rejects unknown fields", () => {
@@ -158,7 +158,7 @@ test("inherited job activation requires exact recorded pane PID", async () => {
 test("stop refuses absent UI or an already-aborted call before CLI mutation", async () => {
   const { tool } = register();
   assert.ok(tool);
-  const request = { request: { action: "stop", id: "123e4567-e89b-42d3-a456-426614174000" } };
+  const request = { action: "stop", id: "123e4567-e89b-42d3-a456-426614174000" };
   const noUi = await Reflect.apply(tool.execute, undefined, ["call", request, undefined, undefined, { cwd: tmpdir(), hasUI: false }]);
   assert.equal(errorCode(noUi), "confirmation_unavailable");
   const aborted = new AbortController();
@@ -185,14 +185,14 @@ test("stop denial and session replacement never reach the mutating CLI phase", a
     const { tool } = register();
     assert.ok(tool);
     const context = { cwd: directory, hasUI: true, sessionManager: { getSessionId: () => "initiator" }, ui: { confirm: async () => false } };
-    const denied = await Reflect.apply(tool.execute, undefined, ["call", { request: { action: "stop", id } }, undefined, undefined, context]);
+    const denied = await Reflect.apply(tool.execute, undefined, ["call", { action: "stop", id }, undefined, undefined, context]);
     assert.equal(errorCode(denied), "confirmation_cancelled");
     assert.deepEqual(commandLog(await readFile(capture, "utf8")), [["_target", id, "--json"]]);
 
     await writeFile(capture, "");
     let sessionReads = 0;
     const replacedContext = { ...context, sessionManager: { getSessionId: () => ++sessionReads === 1 ? "initiator" : "replaced" }, ui: { confirm: async () => true } };
-    const replaced = await Reflect.apply(tool.execute, undefined, ["call", { request: { action: "stop", id } }, undefined, undefined, replacedContext]);
+    const replaced = await Reflect.apply(tool.execute, undefined, ["call", { action: "stop", id }, undefined, undefined, replacedContext]);
     assert.equal(errorCode(replaced), "confirmation_cancelled");
     assert.deepEqual(commandLog(await readFile(capture, "utf8")), [["_target", id, "--json"]]);
   } finally {
@@ -219,7 +219,7 @@ test("uncertain send response is never automatically retried", async () => {
     process.env.CONTROL_CAPTURE = capture;
     const { tool } = register();
     assert.ok(tool);
-    const result = await Reflect.apply(tool.execute, undefined, ["call", { request: { action: "tell", id, text: "literal 世界" } }, undefined, undefined, { cwd: directory }]);
+    const result = await Reflect.apply(tool.execute, undefined, ["call", { action: "tell", id, text: "literal 世界" }, undefined, undefined, { cwd: directory }]);
     assert.equal(errorCode(result), "uncertain");
     const commands = commandLog(await readFile(capture, "utf8"));
     assert.equal(commands.filter((args) => args[0] === "send").length, 1);
@@ -237,10 +237,10 @@ test("extension registers one strict Coordinate request tool without spawning", 
   assert.equal(tool?.name, "coordinate");
   assert.equal(tool?.label, "Coordinate");
   assert.ok(tool);
-  assert.equal(Value.Check(tool.parameters, { request: { action: "list" } }), true);
-  assert.equal(Value.Check(tool.parameters, { request: { action: "list", extra: true } }), false);
-  assert.equal(Value.Check(tool.parameters, { action: "list" }), false);
-  assert.equal(Value.Check(tool.parameters, { request: { action: "run" } }), false);
+  assert.equal(Value.Check(tool.parameters, { action: "list" }), true);
+  assert.equal(Value.Check(tool.parameters, { action: "list", extra: true }), false);
+  assert.equal(Value.Check(tool.parameters, { request: { action: "list" } }), false);
+  assert.equal(Value.Check(tool.parameters, { action: "run" }), false);
 });
 
 test("rich reads fall back only for old-CLI invalid_usage and never retry mutations", async () => {
@@ -255,7 +255,7 @@ test("rich reads fall back only for old-CLI invalid_usage and never retry mutati
     process.env.PATH = `${directory}${delimiter}${previousPath ?? ""}`;
     process.env.CONTROL_CAPTURE = capture;
     const { tool } = register();
-    await Reflect.apply(tool.execute, undefined, ["call", { request: { action: "list" } }, undefined, undefined, { cwd: directory }]);
+    await Reflect.apply(tool.execute, undefined, ["call", { action: "list" }, undefined, undefined, { cwd: directory }]);
     assert.deepEqual(commandLog(await readFile(capture, "utf8")), [["list", "--session-info", "--json"], ["list", "--json"]]);
   } finally {
     if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath;
@@ -305,13 +305,13 @@ test("tool executes against the PATH CLI with cwd and task confined to their cha
     process.env.CAPTURE = capture;
     const { tool } = register();
     assert.ok(tool);
-    const result = await Reflect.apply(tool.execute, undefined, ["call", { request: { action: "spawn", name: "job", cwd: "workspace", task } }, undefined, undefined, { cwd: directory }]);
+    const result = await Reflect.apply(tool.execute, undefined, ["call", { action: "spawn", name: "job", cwd: "workspace", task }, undefined, undefined, { cwd: directory }]);
     assert.deepEqual(result, { content: [{ type: "text", text: JSON.stringify(job) }], details: job, structuredContent: job, });
     assert.equal(await readFile(capture, "utf8"), workerProtocol + task);
 
     const preAborted = new AbortController();
     preAborted.abort();
-    const notSubmitted = await Reflect.apply(tool.execute, undefined, ["call", { request: { action: "spawn", name: "job", cwd: ".", task } }, preAborted.signal, undefined, { cwd: directory }]);
+    const notSubmitted = await Reflect.apply(tool.execute, undefined, ["call", { action: "spawn", name: "job", cwd: ".", task }, preAborted.signal, undefined, { cwd: directory }]);
     assert.deepEqual(notSubmitted, {
       content: [{ type: "text", text: JSON.stringify({ error: { code: "coordinator_error", message: "Coordinate request was cancelled before launch.", name: "job", uncertain: false } }) }],
       details: { error: { code: "coordinator_error", message: "Coordinate request was cancelled before launch.", name: "job", uncertain: false } },
@@ -324,7 +324,7 @@ test("tool executes against the PATH CLI with cwd and task confined to their cha
     process.env.STARTED = startedFile;
     await writeFile(executable, "#!/usr/bin/env node\nrequire('node:fs').writeFileSync(process.env.STARTED, 'yes'); setInterval(() => {}, 50);\n");
     const afterSpawn = new AbortController();
-    const submitted = Reflect.apply(tool.execute, undefined, ["call", { request: { action: "spawn", name: "job", cwd: ".", task } }, afterSpawn.signal, undefined, { cwd: directory }]);
+    const submitted = Reflect.apply(tool.execute, undefined, ["call", { action: "spawn", name: "job", cwd: ".", task }, afterSpawn.signal, undefined, { cwd: directory }]);
     for (let attempt = 0; attempt < 100; attempt += 1) {
       try { await readFile(startedFile, "utf8"); break; }
       catch { await new Promise((resolvePromise) => setTimeout(resolvePromise, 10)); }
@@ -335,7 +335,7 @@ test("tool executes against the PATH CLI with cwd and task confined to their cha
     assert.deepEqual(await submitted, { content: [{ type: "text", text: JSON.stringify(uncertainAbort) }], details: uncertainAbort, structuredContent: uncertainAbort, isError: true });
 
     await writeFile(executable, `#!/bin/sh\nprintf '%s' '${JSON.stringify({ error: { code: "uncertain", message: "inspect", id: "known-id", name: "job", uncertain: true } })}'\nexit 75\n`);
-    const uncertain = await Reflect.apply(tool.execute, undefined, ["call", { request: { action: "spawn", name: "job", cwd: ".", task } }, undefined, undefined, { cwd: directory }]);
+    const uncertain = await Reflect.apply(tool.execute, undefined, ["call", { action: "spawn", name: "job", cwd: ".", task }, undefined, undefined, { cwd: directory }]);
     assert.deepEqual(uncertain, {
       content: [{ type: "text", text: JSON.stringify({ error: { code: "uncertain", message: "Launch may have been submitted; inspect list before retrying.", id: "known-id", name: "job", uncertain: true } }) }],
       details: { error: { code: "uncertain", message: "Launch may have been submitted; inspect list before retrying.", id: "known-id", name: "job", uncertain: true } },
@@ -345,7 +345,7 @@ test("tool executes against the PATH CLI with cwd and task confined to their cha
 
     await rm(executable);
     process.env.PATH = directory;
-    const missing = await Reflect.apply(tool.execute, undefined, ["call", { request: { action: "spawn", name: "job", cwd: ".", task } }, undefined, undefined, { cwd: directory }]);
+    const missing = await Reflect.apply(tool.execute, undefined, ["call", { action: "spawn", name: "job", cwd: ".", task }, undefined, undefined, { cwd: directory }]);
     assert.deepEqual(missing, {
       content: [{ type: "text", text: JSON.stringify({ error: { code: "coordinator_error", message: "coordinate was not found on PATH; install the Coordinate CLI first.", name: "job", uncertain: false } }) }],
       details: { error: { code: "coordinator_error", message: "coordinate was not found on PATH; install the Coordinate CLI first.", name: "job", uncertain: false } },
@@ -475,7 +475,7 @@ function bindTool(overrides: Partial<CommunicationAdapter>) {
   };
   let invoke: (...args: unknown[]) => unknown = () => { throw new Error("tool not registered"); };
   registerCoordinator({ registerTool(tool) { invoke = (...args) => Reflect.apply(tool.execute, undefined, args); } }, adapter);
-  return { calls, executed, run: (request: unknown, context: unknown = { cwd: tmpdir() }) => invoke("call", { request }, undefined, undefined, context) };
+  return { calls, executed, run: (request: unknown, context: unknown = { cwd: tmpdir() }) => invoke("call", request, undefined, undefined, context) };
 }
 
 async function withFakeCli<T>(script: string, body: (capture: string, directory: string) => Promise<T>): Promise<T> {
@@ -685,5 +685,63 @@ test("force stop asks for its own native confirmation", async () => {
     assert.match(messages[0], /^Stop Pi session/);
     assert.match(messages[1], /^Force-stop Pi session/);
     assert.deepEqual((await recordedCommands(capture)).map((command) => command.args[0]), ["_target", "_target"], "denied confirmations never reach mutation");
+  });
+});
+
+test("flat arguments missing an action's required field are rejected with the field named", async () => {
+  const bound = bindTool({});
+  for (const [args, field] of [
+    [{ action: "spawn", task: "x" }, "cwd"],
+    [{ action: "spawn", cwd: "." }, "task"],
+    [{ action: "adopt" }, "ids"],
+    [{ action: "tell", text: "x" }, "id"],
+    [{ action: "tell", id: workerId }, "text"],
+    [{ action: "stop" }, "id"],
+    [{ action: "tell_manager", text: "x" }, "kind"],
+    [{ action: "tell_manager", kind: "result" }, "text"],
+    [{ action: "list", id: workerId }, "id"],
+    [{ action: "stop", id: workerId, text: "x" }, "text"],
+  ] as const) {
+    const result = await bound.run(args);
+    assert.equal(errorCode(result), "invalid_request");
+    assert.ok(isRecord(result) && isRecord(result.details) && isRecord(result.details.error) && typeof result.details.error.message === "string");
+    assert.match(result.details.error.message, new RegExp(`\\b${field}\\b`));
+  }
+  assert.deepEqual(bound.calls, []);
+  assert.deepEqual(bound.executed, []);
+});
+
+test("flat tool arguments rebuild the request without nested braces", async () => {
+  const published: unknown[] = [];
+  const text = "close brace } and {json: true} text";
+  const bound = bindTool({ execute: async (request) => { published.push({ ...request }); return { message: { message_id: workerId } } as never; } });
+  await bound.run({ action: "tell_manager", kind: "result", text });
+  assert.equal(published.length, 1);
+  assert.ok(isRecord(published[0]));
+  assert.equal(published[0].kind, "result");
+  assert.equal(published[0].text, text);
+});
+
+test("an unanswered stop confirmation times out as confirmation_cancelled without escalation", async () => {
+  const uid = process.getuid?.();
+  assert.ok(typeof uid === "number");
+  const target = { id: workerId, session_id: "123e4567-e89b-42d3-a456-426614174001", generation: "123e4567-e89b-42d3-a456-426614174002", pane: { boot_id: "boot", pid: 123, uid, start_sec: 1, start_usec: 0 } };
+  await withFakeCli(`if(args[0]==='_target')process.stdout.write(JSON.stringify(${JSON.stringify(target)}));`, async (capture, directory) => {
+    const timeouts: unknown[] = [];
+    const context = { cwd: directory, hasUI: true, sessionManager: { getSessionId: () => "initiator" }, ui: { confirm: async (_title: string, _message: string, options?: { timeout?: number }) => { timeouts.push(options?.timeout); return false; } } };
+    for (const args of [{ action: "stop", id: workerId }, { action: "stop", id: workerId, force: true }]) {
+      assert.equal(errorCode(await bindTool({}).run(args, context)), "confirmation_cancelled");
+    }
+    assert.deepEqual(timeouts, [60_000, 60_000]);
+    assert.deepEqual((await recordedCommands(capture)).map((command) => command.args[0]), ["_target", "_target"]);
+  });
+});
+
+test("list passes unsupported jobs through beside the valid ones", async () => {
+  const unsupported = [{ id: "123e4567-e89b-42d3-a456-426614174009", reason: "unsupported job schema or protocol: protocol \"99\"" }];
+  await withFakeCli(`process.stdout.write(JSON.stringify({jobs:[],unsupported:${JSON.stringify(unsupported)}}))`, async (_capture, directory) => {
+    const result = await bindTool({ execute: async () => ({ error: { code: "manager_unknown", message: "not enrolled", uncertain: false } }) }).run({ action: "list" }, { cwd: directory });
+    assert.ok(isRecord(result) && isRecord(result.details));
+    assert.deepEqual(result.details, { jobs: [], unsupported, messages: [] });
   });
 });

@@ -117,3 +117,39 @@ func TestLoadRejectsIncompleteProcessEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestListReportsFutureProtocolJobsAsUnsupportedBesideValidJobs(t *testing.T) {
+	s, err := openStore(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const validID = "123e4567-e89b-42d3-a456-426614174000"
+	const futureID = "123e4567-e89b-42d3-a456-426614174001"
+	for id, name := range map[string]string{validID: "valid-worker", futureID: "future-worker"} {
+		if _, err := createLifecycleRecord(t, s, id, name, "preexec", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifestPath := filepath.Join(s.root, "jobs", futureID, "manifest.json")
+	var manifest Manifest
+	if err := readJSON(manifestPath, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Protocol = "99"
+	if err := writeJSON(filepath.Dir(manifestPath), "manifest.json", manifest); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := (&Coordinator{store: s}).List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Jobs) != 1 || listed.Jobs[0].ID != validID {
+		t.Fatalf("list must keep only the valid job, got %+v", listed.Jobs)
+	}
+	if len(listed.Unsupported) != 1 || listed.Unsupported[0].ID != futureID || listed.Unsupported[0].Reason == "" {
+		t.Fatalf("future job must be reported unsupported with a reason, got %+v", listed.Unsupported)
+	}
+	if _, _, err := s.load(futureID); err == nil {
+		t.Fatal("loading one specific unsupported job must keep failing")
+	}
+}

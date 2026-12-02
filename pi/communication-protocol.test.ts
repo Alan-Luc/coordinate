@@ -10,9 +10,9 @@ import { awaitingConversationSchema } from "./manager-host-protocol.ts";
 
 test("coordinator exposes attributed worker messages without model-selected caller identity", () => {
   const request = { action: "tell_manager", kind: "question", text: "Which local fixture should I use?" };
-  assert.equal(Value.Check(coordinatorTool.parameters, { request }), true);
-  assert.equal(Value.Check(coordinatorTool.parameters, { request: { ...request, manager_id: "spoof" } }), false);
-  assert.equal(Value.Check(coordinatorTool.parameters, { request: { ...request, caller: { pid: 1 } } }), false);
+  assert.equal(Value.Check(coordinatorTool.parameters, request), true);
+  assert.equal(Value.Check(coordinatorTool.parameters, { ...request, manager_id: "spoof" }), false);
+  assert.equal(Value.Check(coordinatorTool.parameters, { ...request, caller: { pid: 1 } }), false);
 });
 
 test("internal manager-adapter requests keep acknowledgement, reply and resolution separate", () => {
@@ -69,7 +69,7 @@ test("an uncertain associated start never falls back to an unassociated launch",
     };
     let invoke: (...args: unknown[]) => unknown = () => { throw new Error("tool not registered"); };
     registerCoordinator({ registerTool(tool) { invoke = (...args) => Reflect.apply(tool.execute, undefined, args); } }, adapter);
-    const result = await invoke("call", { request: { action: "spawn", name: "owned-job", cwd: ".", task: "Inspect only" } }, undefined, undefined, { cwd: directory });
+    const result = await invoke("call", { action: "spawn", name: "owned-job", cwd: ".", task: "Inspect only" }, undefined, undefined, { cwd: directory });
     assert.ok(typeof result === "object" && result !== null && "isError" in result && result.isError === true);
     await assert.rejects(readFile(marker), { code: "ENOENT" });
   } finally {

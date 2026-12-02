@@ -243,7 +243,7 @@ test("Pi package loader registers coordinator and real CLI actions run fake Pi f
       setEnv(key, value);
     }
     const context = { cwd: caller, sessionManager: { getSessionId: () => "cli-test-session", getSessionFile: () => undefined } };
-    const invoke = (request: unknown): Promise<unknown> => Reflect.apply(tool.execute, undefined, ["call", { request }, undefined, undefined, context]);
+    const invoke = (request: unknown): Promise<unknown> => Reflect.apply(tool.execute, undefined, ["call", request, undefined, undefined, context]);
 
     const startedResult = toolResult(await invoke({ action: "spawn", name: jobName, cwd: "work space", task }));
     const startContent = startedResult.structuredContent;

@@ -224,22 +224,26 @@ A live terminal or exit status zero is not task success. Readiness remains
 
 ## Optional Pi tool
 
-The repository is a Pi package exposing one typed `coordinate` tool:
+The repository is a Pi package exposing one typed `coordinate` tool that takes flat top-level arguments (`action`
+plus the fields that action uses; never nest them):
 
 ```json
-{"request":{"action":"spawn","cwd":".","task":"Implement ticket A in src/a/."}}
-{"request":{"action":"adopt","ids":["WORKER-UUID","OTHER-UUID"]}}
-{"request":{"action":"tell","id":"WORKER-UUID","text":"Worker B needs the new parser export."}}
-{"request":{"action":"tell","id":"WORKER-UUID","text":"Use option 2.","reply_to":"MESSAGE-UUID"}}
-{"request":{"action":"list"}}
-{"request":{"action":"stop","id":"WORKER-UUID"}}
-{"request":{"action":"tell_manager","kind":"blocker","text":"Need worker B's parser export."}}
+{"action":"spawn","cwd":".","task":"Implement ticket A in src/a/."}
+{"action":"adopt","ids":["WORKER-UUID","OTHER-UUID"]}
+{"action":"tell","id":"WORKER-UUID","text":"Worker B needs the new parser export."}
+{"action":"tell","id":"WORKER-UUID","text":"Use option 2.","reply_to":"MESSAGE-UUID"}
+{"action":"list"}
+{"action":"stop","id":"WORKER-UUID"}
+{"action":"tell_manager","kind":"blocker","text":"Need worker B's parser export."}
 ```
 
 `spawn`, `adopt`, `tell`, `list` and `stop` are manager actions; `tell_manager`
 is the worker action. Request and message IDs are generated internally.
 `stop` requires native human confirmation; `force:true` is a separately
-confirmed SIGKILL. Model-supplied booleans are not consent, and non-interactive
+confirmed SIGKILL. Each confirmation expires after 60 seconds and returns
+`confirmation_cancelled`; nothing escalates. `list` reports jobs written by an
+unsupported schema or protocol under `unsupported` (id and reason) beside the
+valid jobs. Model-supplied booleans are not consent, and non-interactive
 stop calls are refused.
 
 The installed CLI must be on Pi's `PATH`. Relative directories resolve against

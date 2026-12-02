@@ -129,6 +129,10 @@ func (c *Coordinator) List(ctx context.Context) (ListResult, error) {
 	result := ListResult{Jobs: make([]JobFacts, 0, len(ids))}
 	for _, id := range ids {
 		m, l, e := c.store.load(id)
+		if errors.Is(e, errUnsupportedJob) {
+			result.Unsupported = append(result.Unsupported, UnsupportedJob{ID: id, Reason: e.Error()})
+			continue
+		}
 		if e != nil {
 			result.Jobs = append(result.Jobs, JobFacts{ID: id, Launch: "unknown", Terminal: "unknown", PiReadiness: "unverified", TaskOutcome: "unknown", NextAction: "inspect invalid record; no actions safe"})
 			continue
