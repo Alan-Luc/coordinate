@@ -180,6 +180,9 @@ func run(args []string, in *os.File, out, errOut io.Writer) int {
 		if err != nil {
 			return invalid("task must be nonblank UTF-8 and at most 1 MiB")
 		}
+		if err := c.PruneUnreachable(ctx); err != nil {
+			fmt.Fprintf(errOut, "unreachable session prune failed: %s\n", err)
+		}
 		facts, err := c.Start(ctx, name, cwd, task)
 		if err != nil {
 			return fail(err)

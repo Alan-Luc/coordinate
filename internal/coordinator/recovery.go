@@ -3,6 +3,7 @@ package coordinator
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -156,19 +157,8 @@ func (c *Coordinator) Forget(ctx context.Context, target string, byID bool) erro
 	if err != nil {
 		return actionError(1, "ownership_unknown", "job ownership could not be verified", true, id, target)
 	}
-	communication, communicationErr := c.communicationLoad()
-	if communicationErr != nil {
-		return actionError(1, "communication_unknown", "communication ownership could not be verified; Forget refused", true, id, m.Name)
-	}
-	for _, binding := range communication.Bindings {
-		if binding.JobID == id {
-			return actionError(1, "communication_assigned", "release the worker from its manager before Forget", false, id, m.Name)
-		}
-	}
-	for _, message := range communication.Messages {
-		if message.Source.ID == id && communicationMessageBlocksForget(message) {
-			return actionError(1, "communication_pending", "pending or uncertain communication prevents Forget", false, id, m.Name)
-		}
+	if err := c.refuseCommunicationRetirement(id, m.Name, "Forget"); err != nil {
+		return err
 	}
 	if hasLegacyProcessEvidence(m, l) {
 		return actionError(1, "legacy_identity", "claimed legacy work cannot be retired without a proven boot identity", true, id, m.Name)
@@ -415,4 +405,73 @@ func checkSocketPath(socket string) (unix.Stat_t, error) {
 		return empty, errors.New("stale socket is not a current-owner socket")
 	}
 	return stat, nil
+}
+
+func (c *Coordinator) refuseCommunicationRetirement(id, name, action string) error {
+	communication, err := c.communicationLoad()
+	if err != nil {
+		return actionError(1, "communication_unknown", "communication ownership could not be verified; "+action+" refused", true, id, name)
+	}
+	for _, binding := range communication.Bindings {
+		if binding.JobID == id {
+			return actionError(1, "communication_assigned", "release the worker from its manager before "+action, false, id, name)
+		}
+	}
+	for _, message := range communication.Messages {
+		if message.Source.ID == id && communicationMessageBlocksForget(message) {
+			return actionError(1, "communication_pending", "pending or uncertain communication prevents "+action, false, id, name)
+		}
+	}
+	return nil
+}
+
+func (c *Coordinator) PruneUnreachable(ctx context.Context) error {
+	ids, err := c.store.ids()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, id := range ids {
+		if err := c.pruneUnreachableJob(ctx, id); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", id, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (c *Coordinator) pruneUnreachableJob(ctx context.Context, id string) error {
+	m, l, err := c.store.load(id)
+	if err != nil || c.facts(ctx, m, l).Launch != "unreachable" {
+		return nil
+	}
+	lockCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	unlockReg, err := c.store.lock(lockCtx, "registry.lock")
+	if err != nil {
+		return err
+	}
+	defer unlockReg()
+	unlockLaunch, err := c.store.lock(lockCtx, filepath.Join("jobs", id, "launch.lock"))
+	if err != nil {
+		return err
+	}
+	defer unlockLaunch()
+	if err := c.refuseCommunicationRetirement(id, m.Name, "prune"); err != nil {
+		var action *ActionError
+		if errors.As(err, &action) && action.Diagnostic.Code != "communication_unknown" {
+			return nil
+		}
+		return err
+	}
+	if err := c.repairSocket(ctx, id, true); err != nil {
+		return err
+	}
+	// Pi already saved the conversation, so ending the session keeps it resumable.
+	client := tmux.Client{Executable: m.Tmux}
+	if m.Protocol == InteractiveProtocolVersion {
+		if err := client.Remove(ctx, m.Socket, "ac-return-"+m.ID); err != nil {
+			return err
+		}
+	}
+	return client.Remove(ctx, m.Socket, "ac-"+m.ID)
 }
