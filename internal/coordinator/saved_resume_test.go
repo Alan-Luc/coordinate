@@ -118,11 +118,15 @@ func TestStartResumedUsesReservedExactNativeArguments(t *testing.T) {
 		if idPattern.MatchString(jobID) {
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = coordinator.Forget(cleanupCtx, jobID, true)
+			_ = forgetTestJob(cleanupCtx, coordinator, jobID)
 		}
 	})
 	facts, err := coordinator.StartResumed(context.Background(), snapshot, managed, root)
 	if err != nil {
+		var action *ActionError
+		if errors.As(err, &action) {
+			jobID = action.Diagnostic.ID
+		}
 		t.Fatalf("StartResumed: %v", err)
 	}
 	jobID = facts.ID

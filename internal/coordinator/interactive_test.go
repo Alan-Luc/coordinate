@@ -27,6 +27,18 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func forgetTestJob(ctx context.Context, c *Coordinator, id string) error {
+	err := c.Forget(ctx, id, true)
+	if err == nil {
+		return nil
+	}
+	if m, _, loadErr := c.store.load(id); loadErr == nil {
+		_ = exec.CommandContext(ctx, c.options.TmuxPath, "-S", m.Socket, "kill-server").Run()
+	}
+	_ = c.Forget(ctx, id, true)
+	return err
+}
+
 func TestStartInteractiveUsesOwnedTmuxTransactionAndPreservesNativeArgv(t *testing.T) {
 	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {
@@ -53,7 +65,7 @@ func TestStartInteractiveUsesOwnedTmuxTransactionAndPreservesNativeArgv(t *testi
 		if idPattern.MatchString(jobID) {
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = coordinator.Forget(cleanupCtx, jobID, true)
+			_ = forgetTestJob(cleanupCtx, coordinator, jobID)
 		}
 	})
 	wantArgv := []string{"", "@image.png", "$(not a shell command)", "--model", "literal value", "é"}
@@ -69,11 +81,6 @@ func TestStartInteractiveUsesOwnedTmuxTransactionAndPreservesNativeArgv(t *testi
 	if facts.ID == "" || facts.Name != "pi-"+facts.ID[:8] {
 		t.Fatalf("interactive identity = %+v", facts)
 	}
-	t.Cleanup(func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = coordinator.Forget(cleanupCtx, facts.ID, true)
-	})
 	job := filepath.Join(store.root, "jobs", facts.ID)
 	if _, err := os.Stat(filepath.Join(job, "launch-argv.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("bootstrap did not consume argv payload: %v", err)

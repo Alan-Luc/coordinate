@@ -140,7 +140,7 @@ func TestManagerHostPromotionIsStickyAndRefusesWorkerBinding(t *testing.T) {
 				} else {
 					t.Errorf("fixture binding state: %v", err)
 				}
-				if err := c.Forget(ctx, facts.ID, true); err != nil {
+				if err := forgetTestJob(ctx, c, facts.ID); err != nil {
 					t.Errorf("owned fixture cleanup: %v", err)
 				}
 			})
