@@ -25,6 +25,8 @@ type CommunicationManager struct {
 	SessionID   string              `json:"session_id"`
 	Enabled     bool                `json:"enabled"`
 	Lease       *CommunicationLease `json:"lease,omitempty"`
+	// DisconnectedProcess survives a clean disconnect so the sweep can tell a reload from an exit.
+	DisconnectedProcess *ProcessIdentity `json:"disconnected_process,omitempty"`
 }
 
 type CommunicationBinding struct {

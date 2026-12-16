@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -270,4 +271,62 @@ func rebindWorkerFromEndedManager(s *communicationState, jobID, managerID string
 		return CommunicationManager{}, true, true
 	}
 	return CommunicationManager{}, false, false
+}
+
+func workerHasUnresolvedRequests(s communicationState, jobID string) bool {
+	for _, m := range s.Messages {
+		if m.Source.ID == jobID && communicationMessageBlocksRelease(m) {
+			return true
+		}
+	}
+	return false
+}
+
+// managerRuntimeEnded differs from managerLeaseEnded: a clean disconnect is not an exit until its process ends.
+func managerRuntimeEnded(m CommunicationManager) bool {
+	process := m.DisconnectedProcess
+	if m.Lease != nil {
+		process = &m.Lease.Process
+	}
+	if process == nil {
+		return true
+	}
+	status, err := compareProcess(*process)
+	return err == nil && status == ProcessEnded
+}
+
+func (c *Coordinator) SweepEndedManagers(ctx context.Context) error {
+	lockCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	unlock, err := c.store.lock(lockCtx, "registry.lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	s, err := c.communicationLoad()
+	if err != nil {
+		return err
+	}
+	ended := map[string]bool{}
+	changed := false
+	for i := range s.Managers {
+		if managerRuntimeEnded(s.Managers[i]) {
+			ended[s.Managers[i].ID] = true
+			changed = changed || s.Managers[i].Enabled
+			s.Managers[i].Enabled = false
+		}
+	}
+	bindings := []CommunicationBinding{}
+	for _, b := range s.Bindings {
+		if ended[b.ManagerID] && !workerHasUnresolvedRequests(s, b.JobID) {
+			changed = true
+			continue
+		}
+		bindings = append(bindings, b)
+	}
+	s.Bindings = bindings
+	if !changed {
+		return nil
+	}
+	return c.communicationSave(s)
 }

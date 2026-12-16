@@ -168,3 +168,25 @@ func TestStartReportsPruneFailureAndStillLaunches(t *testing.T) {
 		t.Fatalf("start did not reach tmux after the failed prune: %v", err)
 	}
 }
+
+func TestStartReportsSweepFailureAndStillLaunches(t *testing.T) {
+	root := t.TempDir()
+	state := filepath.Join(root, "state")
+	t.Setenv("AC_STATE_DIR", state)
+	if err := os.MkdirAll(filepath.Join(state, "communication"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(state, "communication", "state.json"), []byte("{corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	bin, marker := fakeTmuxPath(t, root)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	var output, diagnostics bytes.Buffer
+	run([]string{"start", "example", "--cwd", root, "--task-file", "-", "--json"}, inputFile(t, "task"), &output, &diagnostics)
+	if !strings.Contains(diagnostics.String(), "ended manager sweep failed: unknown or invalid communication schema\n") {
+		t.Fatalf("sweep failure not reported: %q", diagnostics.String())
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("start did not reach tmux after the failed sweep: %v", err)
+	}
+}

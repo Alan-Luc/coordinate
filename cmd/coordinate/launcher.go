@@ -118,9 +118,7 @@ func runPi(ctx context.Context, args []string, in *os.File, out, errOut io.Write
 		fmt.Fprintln(errOut, err)
 		return 1
 	}
-	if err := pruneUnreachable(c, ctx); err != nil {
-		fmt.Fprintf(errOut, "unreachable session prune failed: %s\n", err)
-	}
+	cleanUpBeforeLaunch(ctx, c, errOut)
 	var facts coordinator.JobFacts
 	if route.Kind == pilaunch.Resume {
 		facts, err = c.StartResumed(ctx, snapshot, managed, sessionDir)

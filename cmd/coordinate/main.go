@@ -182,9 +182,7 @@ func run(args []string, in *os.File, out, errOut io.Writer) int {
 		if err != nil {
 			return invalid("task must be nonblank UTF-8 and at most 1 MiB")
 		}
-		if err := pruneUnreachable(c, ctx); err != nil {
-			fmt.Fprintf(errOut, "unreachable session prune failed: %s\n", err)
-		}
+		cleanUpBeforeLaunch(ctx, c, errOut)
 		facts, err := c.Start(ctx, name, cwd, task)
 		if err != nil {
 			return fail(err)
@@ -259,6 +257,15 @@ func run(args []string, in *os.File, out, errOut io.Writer) int {
 	}
 	return 2
 }
+func cleanUpBeforeLaunch(ctx context.Context, c *coordinator.Coordinator, errOut io.Writer) {
+	if err := c.SweepEndedManagers(ctx); err != nil {
+		fmt.Fprintf(errOut, "ended manager sweep failed: %s\n", err)
+	}
+	if err := pruneUnreachable(c, ctx); err != nil {
+		fmt.Fprintf(errOut, "unreachable session prune failed: %s\n", err)
+	}
+}
+
 func printList(out io.Writer, result coordinator.ListResult) {
 	for _, job := range result.Jobs {
 		printFacts(out, job)

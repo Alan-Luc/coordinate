@@ -87,6 +87,9 @@ func validateCommunicationState(s communicationState) error {
 		if m.Lease != nil && (!idPattern.MatchString(m.Lease.Generation) || !validProcessIdentity(m.Lease.Process)) {
 			return errors.New("invalid manager lease")
 		}
+		if m.DisconnectedProcess != nil && (m.Lease != nil || !validProcessIdentity(*m.DisconnectedProcess)) {
+			return errors.New("invalid disconnected manager process")
+		}
 	}
 	bindings := map[string]bool{}
 	for _, b := range s.Bindings {
@@ -288,6 +291,7 @@ func (c *Coordinator) Communication(ctx context.Context, r CommunicationRequest,
 			}
 			m.Enabled = true
 			m.Lease = &CommunicationLease{Generation: r.Caller.Generation, Process: identity}
+			m.DisconnectedProcess = nil
 		} else if r.Action == "reconnect" {
 			if m.Lease != nil && !exactLease {
 				if m.Lease.Generation == r.Caller.Generation {
@@ -299,6 +303,7 @@ func (c *Coordinator) Communication(ctx context.Context, r CommunicationRequest,
 				}
 			}
 			m.Lease = &CommunicationLease{Generation: r.Caller.Generation, Process: identity}
+			m.DisconnectedProcess = nil
 		} else {
 			if !exactLease {
 				return CommunicationResult{}, actionError(1, "lease_mismatch", "manager operation does not own exact runtime lease", true, "", "")
@@ -306,6 +311,8 @@ func (c *Coordinator) Communication(ctx context.Context, r CommunicationRequest,
 			if r.Action == "pause" {
 				m.Enabled = false
 			} else {
+				process := m.Lease.Process
+				m.DisconnectedProcess = &process
 				m.Lease = nil
 			}
 		}
@@ -313,7 +320,10 @@ func (c *Coordinator) Communication(ctx context.Context, r CommunicationRequest,
 		if err = c.communicationSave(s); err != nil {
 			return CommunicationResult{}, err
 		}
-		return CommunicationResult{Manager: m}, nil
+		// pi/manager.ts validates this result against a strict schema without disconnected_process.
+		result := *m
+		result.DisconnectedProcess = nil
+		return CommunicationResult{Manager: &result}, nil
 	}
 	mi := -1
 	if r.Caller != nil {
@@ -655,10 +665,8 @@ func (c *Coordinator) Communication(ctx context.Context, r CommunicationRequest,
 		}
 		for i, b := range s.Bindings {
 			if b.JobID == r.JobID && b.ManagerID == manager.ID {
-				for _, m := range s.Messages {
-					if m.Source.ID == r.JobID && communicationMessageBlocksRelease(m) {
-						return CommunicationResult{}, actionError(1, "requests_outstanding", "worker has unresolved requests or uncertain replies", false, r.JobID, "")
-					}
+				if workerHasUnresolvedRequests(s, r.JobID) {
+					return CommunicationResult{}, actionError(1, "requests_outstanding", "worker has unresolved requests or uncertain replies", false, r.JobID, "")
 				}
 				s.Bindings = append(s.Bindings[:i], s.Bindings[i+1:]...)
 				if err = c.communicationSave(s); err != nil {
