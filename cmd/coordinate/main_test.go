@@ -181,12 +181,58 @@ func TestStartReportsSweepFailureAndStillLaunches(t *testing.T) {
 	}
 	bin, marker := fakeTmuxPath(t, root)
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	seen := recordPruneBindings(t, state)
 	var output, diagnostics bytes.Buffer
 	run([]string{"start", "example", "--cwd", root, "--task-file", "-", "--json"}, inputFile(t, "task"), &output, &diagnostics)
+	if len(*seen) != 1 {
+		t.Fatalf("prune did not run after the failed sweep: %v", *seen)
+	}
 	if !strings.Contains(diagnostics.String(), "ended manager sweep failed: unknown or invalid communication schema\n") {
 		t.Fatalf("sweep failure not reported: %q", diagnostics.String())
 	}
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("start did not reach tmux after the failed sweep: %v", err)
+	}
+}
+
+func recordPruneBindings(t *testing.T, state string) *[]int {
+	t.Helper()
+	seen := &[]int{}
+	original := pruneUnreachable
+	pruneUnreachable = func(*coordinator.Coordinator, context.Context) error {
+		var document struct {
+			Bindings []json.RawMessage `json:"bindings"`
+		}
+		body, err := os.ReadFile(filepath.Join(state, "communication", "state.json"))
+		if err == nil && json.Unmarshal(body, &document) == nil {
+			*seen = append(*seen, len(document.Bindings))
+		} else {
+			*seen = append(*seen, -1)
+		}
+		return nil
+	}
+	t.Cleanup(func() { pruneUnreachable = original })
+	return seen
+}
+
+func TestStartSweepsEndedManagersBeforePrune(t *testing.T) {
+	root := t.TempDir()
+	state := filepath.Join(root, "state")
+	t.Setenv("AC_STATE_DIR", state)
+	if err := os.MkdirAll(filepath.Join(state, "communication"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// A manager with neither lease nor disconnected process counts as ended.
+	document := `{"schema":1,"protocol":1,"managers":[{"id":"123e4567-e89b-42d3-a456-426614174081","session_file":"/fixture/manager.jsonl","session_id":"manager","enabled":true}],"bindings":[{"job_id":"123e4567-e89b-42d3-a456-426614174000","manager_id":"123e4567-e89b-42d3-a456-426614174081"}],"messages":[],"seen":[]}`
+	if err := os.WriteFile(filepath.Join(state, "communication", "state.json"), []byte(document), 0600); err != nil {
+		t.Fatal(err)
+	}
+	bin, _ := fakeTmuxPath(t, root)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	seen := recordPruneBindings(t, state)
+	var output, diagnostics bytes.Buffer
+	run([]string{"start", "example", "--cwd", root, "--task-file", "-", "--json"}, inputFile(t, "task"), &output, &diagnostics)
+	if len(*seen) != 1 || (*seen)[0] != 0 {
+		t.Fatalf("prune must run once after the sweep freed the worker; bindings seen by prune = %v (%q)", *seen, diagnostics.String())
 	}
 }
