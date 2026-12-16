@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/creack/pty"
@@ -160,5 +162,46 @@ func TestExitTranscriptShowsOnlyResumeHintAfterCleanExit(t *testing.T) {
 				t.Fatalf("exitTranscript() = %q; want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestPiReportsPruneFailureAndStillLaunches(t *testing.T) {
+	if os.Getenv("TEST_PI_PRUNE_CHILD") == "1" {
+		forcePruneFailure(t)
+		os.Exit(run([]string{"pi"}, os.Stdin, os.Stdout, os.Stderr))
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, marker := fakeTmuxPath(t, root)
+	launcher := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '1.5.2 (fixture)'; exit 0; fi\nexec node \"${0%/*}/entry.js\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "pi"), []byte(launcher), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "entry.js"), []byte("process.exit(0)\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	master, terminal, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer master.Close()
+	if err := pty.Setsize(terminal, &pty.Winsize{Rows: 24, Cols: 80}); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = io.Copy(io.Discard, master) }()
+	var diagnostics bytes.Buffer
+	cmd := exec.Command(os.Args[0], "-test.run=^TestPiReportsPruneFailureAndStillLaunches$")
+	cmd.Dir = root
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, terminal, &diagnostics
+	cmd.Env = append(os.Environ(), "TEST_PI_PRUNE_CHILD=1", "COORDINATE_PI=", "PATH="+bin+":/usr/bin:/bin", "AC_STATE_DIR="+filepath.Join(root, "state"), "TERM=xterm-kitty", "KITTY_WINDOW_ID=fixture", "TMUX=")
+	runErr := cmd.Run()
+	_ = terminal.Close()
+	if !strings.Contains(diagnostics.String(), "unreachable session prune failed: forced prune failure\n") {
+		t.Fatalf("prune failure not reported (%v): %q", runErr, diagnostics.String())
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("pi launch did not reach tmux after the failed prune (%v): %v: %q", runErr, err, diagnostics.String())
 	}
 }

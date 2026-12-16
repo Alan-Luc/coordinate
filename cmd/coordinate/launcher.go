@@ -118,7 +118,7 @@ func runPi(ctx context.Context, args []string, in *os.File, out, errOut io.Write
 		fmt.Fprintln(errOut, err)
 		return 1
 	}
-	if err := c.PruneUnreachable(ctx); err != nil {
+	if err := pruneUnreachable(c, ctx); err != nil {
 		fmt.Fprintf(errOut, "unreachable session prune failed: %s\n", err)
 	}
 	var facts coordinator.JobFacts

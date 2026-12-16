@@ -16,6 +16,8 @@ import (
 	"coordinate/internal/tui"
 )
 
+var pruneUnreachable = (*coordinator.Coordinator).PruneUnreachable
+
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 func run(args []string, in *os.File, out, errOut io.Writer) int {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -180,7 +182,7 @@ func run(args []string, in *os.File, out, errOut io.Writer) int {
 		if err != nil {
 			return invalid("task must be nonblank UTF-8 and at most 1 MiB")
 		}
-		if err := c.PruneUnreachable(ctx); err != nil {
+		if err := pruneUnreachable(c, ctx); err != nil {
 			fmt.Fprintf(errOut, "unreachable session prune failed: %s\n", err)
 		}
 		facts, err := c.Start(ctx, name, cwd, task)

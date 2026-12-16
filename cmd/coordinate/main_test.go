@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,5 +130,41 @@ func TestPrintListShowsUnsupportedJobs(t *testing.T) {
 	printList(&out, coordinator.ListResult{Unsupported: []coordinator.UnsupportedJob{{ID: "job-1", Reason: "schema 2"}}})
 	if !strings.Contains(out.String(), "job-1") || !strings.Contains(out.String(), "schema 2") {
 		t.Fatalf("unsupported job hidden: %q", out.String())
+	}
+}
+
+func fakeTmuxPath(t *testing.T, root string) (bin, marker string) {
+	t.Helper()
+	bin = filepath.Join(root, "bin")
+	marker = filepath.Join(root, "tmux-ran")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\necho \"$@\" >> '"+marker+"'\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return bin, marker
+}
+
+func forcePruneFailure(t *testing.T) {
+	t.Helper()
+	original := pruneUnreachable
+	pruneUnreachable = func(*coordinator.Coordinator, context.Context) error { return errors.New("forced prune failure") }
+	t.Cleanup(func() { pruneUnreachable = original })
+}
+
+func TestStartReportsPruneFailureAndStillLaunches(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("AC_STATE_DIR", filepath.Join(root, "state"))
+	bin, marker := fakeTmuxPath(t, root)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	forcePruneFailure(t)
+	var output, diagnostics bytes.Buffer
+	run([]string{"start", "example", "--cwd", root, "--task-file", "-", "--json"}, inputFile(t, "task"), &output, &diagnostics)
+	if !strings.Contains(diagnostics.String(), "unreachable session prune failed: forced prune failure\n") {
+		t.Fatalf("prune failure not reported: %q", diagnostics.String())
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("start did not reach tmux after the failed prune: %v", err)
 	}
 }
