@@ -282,9 +282,23 @@ func workerHasUnresolvedRequests(s communicationState, jobID string) bool {
 	return false
 }
 
-func (c *Coordinator) workerExited(ctx context.Context, id string) bool {
-	m, l, err := c.store.load(id)
-	return err == nil && c.facts(ctx, m, l).Launch == "exited"
+// exitedWorkers runs before registry.lock because facts() queries tmux; exited is terminal, so the answer cannot go stale.
+func (c *Coordinator) exitedWorkers(ctx context.Context) (map[string]bool, error) {
+	s, err := c.communicationLoad()
+	if err != nil {
+		return nil, err
+	}
+	exited := map[string]bool{}
+	for _, b := range s.Bindings {
+		m, l, err := c.store.load(b.JobID)
+		if err != nil {
+			continue
+		}
+		checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		exited[b.JobID] = c.facts(checkCtx, m, l).Launch == "exited"
+		cancel()
+	}
+	return exited, nil
 }
 
 // managerRuntimeEnded differs from managerLeaseEnded: a clean disconnect is not an exit until its process ends.
@@ -301,6 +315,10 @@ func managerRuntimeEnded(m CommunicationManager) bool {
 }
 
 func (c *Coordinator) SweepEndedSessions(ctx context.Context) error {
+	exited, err := c.exitedWorkers(ctx)
+	if err != nil {
+		return err
+	}
 	lockCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	unlock, err := c.store.lock(lockCtx, "registry.lock")
@@ -323,7 +341,7 @@ func (c *Coordinator) SweepEndedSessions(ctx context.Context) error {
 	}
 	bindings := []CommunicationBinding{}
 	for _, b := range s.Bindings {
-		if (ended[b.ManagerID] || c.workerExited(ctx, b.JobID)) && !workerHasUnresolvedRequests(s, b.JobID) {
+		if (ended[b.ManagerID] || exited[b.JobID]) && !workerHasUnresolvedRequests(s, b.JobID) {
 			changed = true
 			continue
 		}

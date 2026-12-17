@@ -3,6 +3,7 @@ package coordinator
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -315,5 +316,56 @@ func TestSweepKeepsStartingWorkerBound(t *testing.T) {
 	saveSweepState(t, c, CommunicationManager{ID: sweepManagerID, SessionFile: "/fixture/manager.jsonl", SessionID: "manager", Enabled: true, Lease: &CommunicationLease{Generation: sweepLeaseGen, Process: liveIdentity(t)}})
 	if state := sweepAndLoad(t, c); len(state.Bindings) != 1 {
 		t.Fatalf("starting worker was released: %+v", state.Bindings)
+	}
+}
+
+func TestSweepDoesNotHoldRegistryLockOnHungTmux(t *testing.T) {
+	c := sweepStore(t)
+	ended := exitedIdentity(t)
+	writeLaunchedWorker(t, c, sweepWorkerID, ended, ended)
+	m, _, err := c.store.load(sweepWorkerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hung := filepath.Join(t.TempDir(), "tmux")
+	if err := os.WriteFile(hung, []byte("#!/bin/sh\nexec sleep 30\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m.Tmux = hung
+	if err := writeJSON(filepath.Join(c.store.root, "jobs", sweepWorkerID), "manifest.json", m); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", m.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	saveSweepState(t, c, CommunicationManager{ID: sweepManagerID, SessionFile: "/fixture/manager.jsonl", SessionID: "manager", Enabled: true, Lease: &CommunicationLease{Generation: sweepLeaseGen, Process: liveIdentity(t)}})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- c.SweepEndedSessions(ctx) }()
+	time.Sleep(300 * time.Millisecond)
+	lockCtx, lockCancel := context.WithTimeout(context.Background(), time.Second)
+	defer lockCancel()
+	unlock, err := c.store.lock(lockCtx, "registry.lock")
+	if err != nil {
+		t.Fatalf("sweep held registry.lock while tmux hung: %v", err)
+	}
+	unlock()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("sweep did not bound the hung tmux query")
+	}
+	state, err := c.communicationLoad()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Bindings) != 1 {
+		t.Fatalf("worker with an unanswered tmux query was released: %+v", state.Bindings)
 	}
 }
