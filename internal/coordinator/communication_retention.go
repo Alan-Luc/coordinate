@@ -282,6 +282,11 @@ func workerHasUnresolvedRequests(s communicationState, jobID string) bool {
 	return false
 }
 
+func (c *Coordinator) workerExited(ctx context.Context, id string) bool {
+	m, l, err := c.store.load(id)
+	return err == nil && c.facts(ctx, m, l).Launch == "exited"
+}
+
 // managerRuntimeEnded differs from managerLeaseEnded: a clean disconnect is not an exit until its process ends.
 func managerRuntimeEnded(m CommunicationManager) bool {
 	process := m.DisconnectedProcess
@@ -295,7 +300,7 @@ func managerRuntimeEnded(m CommunicationManager) bool {
 	return err == nil && status == ProcessEnded
 }
 
-func (c *Coordinator) SweepEndedManagers(ctx context.Context) error {
+func (c *Coordinator) SweepEndedSessions(ctx context.Context) error {
 	lockCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	unlock, err := c.store.lock(lockCtx, "registry.lock")
@@ -318,7 +323,7 @@ func (c *Coordinator) SweepEndedManagers(ctx context.Context) error {
 	}
 	bindings := []CommunicationBinding{}
 	for _, b := range s.Bindings {
-		if ended[b.ManagerID] && !workerHasUnresolvedRequests(s, b.JobID) {
+		if (ended[b.ManagerID] || c.workerExited(ctx, b.JobID)) && !workerHasUnresolvedRequests(s, b.JobID) {
 			changed = true
 			continue
 		}

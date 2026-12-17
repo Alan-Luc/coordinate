@@ -124,9 +124,9 @@ func run(args []string, in *os.File, out, errOut io.Writer) int {
 			name = rest[0]
 			rest = rest[1:]
 		}
-	case "list":
+	case "list", "prune":
 	default:
-		return invalid("usage: coordinate [start|list|messages|doctor|enter|observe|continue|repair-socket|forget]")
+		return invalid("usage: coordinate [start|list|prune|messages|doctor|enter|observe|continue|repair-socket|forget]")
 	}
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -182,7 +182,7 @@ func run(args []string, in *os.File, out, errOut io.Writer) int {
 		if err != nil {
 			return invalid("task must be nonblank UTF-8 and at most 1 MiB")
 		}
-		cleanUpBeforeLaunch(ctx, c, errOut)
+		sweepAndPrune(ctx, c, errOut)
 		facts, err := c.Start(ctx, name, cwd, task)
 		if err != nil {
 			return fail(err)
@@ -241,6 +241,11 @@ func run(args []string, in *os.File, out, errOut io.Writer) int {
 		}
 		fmt.Fprintln(out, "Signal sent; recovery/readiness remains unverified. Inspect doctor.")
 		return 0
+	case "prune":
+		if !sweepAndPrune(ctx, c, errOut) {
+			return 1
+		}
+		return 0
 	case "forget":
 		if (name == "") == (id == "") {
 			return invalid("forget requires NAME or --id UUID")
@@ -257,13 +262,17 @@ func run(args []string, in *os.File, out, errOut io.Writer) int {
 	}
 	return 2
 }
-func cleanUpBeforeLaunch(ctx context.Context, c *coordinator.Coordinator, errOut io.Writer) {
-	if err := c.SweepEndedManagers(ctx); err != nil {
-		fmt.Fprintf(errOut, "ended manager sweep failed: %s\n", err)
+func sweepAndPrune(ctx context.Context, c *coordinator.Coordinator, errOut io.Writer) bool {
+	ok := true
+	if err := c.SweepEndedSessions(ctx); err != nil {
+		fmt.Fprintf(errOut, "ended session sweep failed: %s\n", err)
+		ok = false
 	}
 	if err := pruneUnreachable(c, ctx); err != nil {
 		fmt.Fprintf(errOut, "unreachable session prune failed: %s\n", err)
+		ok = false
 	}
+	return ok
 }
 
 func printList(out io.Writer, result coordinator.ListResult) {

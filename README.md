@@ -216,6 +216,11 @@ Pi process. `forget --id UUID` addresses an old retired attempt after name reuse
 Revocation fences delayed bootstraps; small UUID records and locks remain for the
 installation lifetime. Unknown ownership refuses destructive operations.
 
+`prune` runs the same cleanup as every `start` and `pi` launch. It pauses
+managers whose Pi process ended and releases workers whose manager ended or whose
+own job exited, unless the worker has an unresolved request. It then ends
+unbound sessions whose socket was deleted. It exits 1 if either step fails.
+
 Exit codes: `0` completed/submitted action, `1` operational failure, `2` invalid
 usage/unsupported terminal, `3` duplicate name/lock timeout, `75` uncertainty.
 After an uncertain launch, inspect `list`/`doctor`; **do not blindly retry**.

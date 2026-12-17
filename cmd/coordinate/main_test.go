@@ -187,7 +187,7 @@ func TestStartReportsSweepFailureAndStillLaunches(t *testing.T) {
 	if len(*seen) != 1 {
 		t.Fatalf("prune did not run after the failed sweep: %v", *seen)
 	}
-	if !strings.Contains(diagnostics.String(), "ended manager sweep failed: unknown or invalid communication schema\n") {
+	if !strings.Contains(diagnostics.String(), "ended session sweep failed: unknown or invalid communication schema\n") {
 		t.Fatalf("sweep failure not reported: %q", diagnostics.String())
 	}
 	if _, err := os.Stat(marker); err != nil {
@@ -234,5 +234,31 @@ func TestStartSweepsEndedManagersBeforePrune(t *testing.T) {
 	run([]string{"start", "example", "--cwd", root, "--task-file", "-", "--json"}, inputFile(t, "task"), &output, &diagnostics)
 	if len(*seen) != 1 || (*seen)[0] != 0 {
 		t.Fatalf("prune must run once after the sweep freed the worker; bindings seen by prune = %v (%q)", *seen, diagnostics.String())
+	}
+}
+
+func TestPruneCommandSweepsAndPrunes(t *testing.T) {
+	root := t.TempDir()
+	state := filepath.Join(root, "state")
+	t.Setenv("AC_STATE_DIR", state)
+	seen := recordPruneBindings(t, state)
+	var output, diagnostics bytes.Buffer
+	if code := run([]string{"prune"}, inputFile(t, ""), &output, &diagnostics); code != 0 || len(*seen) != 1 {
+		t.Fatalf("prune exit %d, prune calls %v: %q", code, *seen, diagnostics.String())
+	}
+	forcePruneFailure(t)
+	diagnostics.Reset()
+	if code := run([]string{"prune"}, inputFile(t, ""), &output, &diagnostics); code != 1 || !strings.Contains(diagnostics.String(), "unreachable session prune failed: forced prune failure\n") {
+		t.Fatalf("failed prune exit %d: %q", code, diagnostics.String())
+	}
+	if err := os.MkdirAll(filepath.Join(state, "communication"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(state, "communication", "state.json"), []byte("{corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	diagnostics.Reset()
+	if code := run([]string{"prune"}, inputFile(t, ""), &output, &diagnostics); code != 1 || !strings.Contains(diagnostics.String(), "ended session sweep failed: ") {
+		t.Fatalf("failed sweep exit %d: %q", code, diagnostics.String())
 	}
 }

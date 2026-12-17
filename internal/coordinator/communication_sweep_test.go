@@ -95,7 +95,7 @@ func saveSweepState(t *testing.T, c *Coordinator, manager CommunicationManager, 
 
 func sweepAndLoad(t *testing.T, c *Coordinator) communicationState {
 	t.Helper()
-	if err := c.SweepEndedManagers(context.Background()); err != nil {
+	if err := c.SweepEndedSessions(context.Background()); err != nil {
 		t.Fatalf("sweep: %v", err)
 	}
 	state, err := c.communicationLoad()
@@ -206,7 +206,7 @@ func TestDisconnectRecordsProcessAndSweepWaitsForItToEnd(t *testing.T) {
 	if err := c.communicationSave(state); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.SweepEndedManagers(context.Background()); err != nil {
+	if err := c.SweepEndedSessions(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if state, err = c.communicationLoad(); err != nil {
@@ -220,7 +220,7 @@ func TestDisconnectRecordsProcessAndSweepWaitsForItToEnd(t *testing.T) {
 	if err := c.communicationSave(state); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.SweepEndedManagers(context.Background()); err != nil {
+	if err := c.SweepEndedSessions(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Communication(context.Background(), CommunicationRequest{Protocol: CommunicationProtocol, Action: "reconnect", Caller: &caller}, parentPID); err != nil {
@@ -244,9 +244,76 @@ func TestSweepReportsCorruptCommunicationState(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(directory, "state.json"), []byte("{corrupt"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.SweepEndedManagers(context.Background()); err == nil {
+	if err := c.SweepEndedSessions(context.Background()); err == nil {
 		t.Fatal("sweep ignored corrupt communication state")
 	}
 }
 
 func ptr[T any](value T) *T { return &value }
+
+// writeLaunchedWorker records an exec-intent worker with no socket, so facts() classifies it from process identities alone.
+func writeLaunchedWorker(t *testing.T, c *Coordinator, id string, server, pane ProcessIdentity) {
+	t.Helper()
+	socket, err := c.store.socket(id, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(filepath.Dir(socket))) })
+	jobDir := filepath.Join(c.store.root, "jobs", id)
+	if err := os.Mkdir(jobDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := Manifest{Schema: SchemaVersion, ID: id, Name: "worker", Owner: c.store.token, Cwd: t.TempDir(), Pi: "/usr/bin/false", Tmux: "/usr/bin/false", Coordinator: "/usr/bin/false", BootID: pane.BootID, BootIDScheme: BootIdentityScheme, Protocol: ProtocolVersion, Socket: socket}
+	if err := writeJSON(jobDir, "manifest.json", manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(jobDir, "launch.json", Launch{Schema: SchemaVersion, Phase: "exec-intent", Server: &server, Pane: &pane}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSweepFreesExitedWorkerFromLiveManager(t *testing.T) {
+	ended := exitedIdentity(t)
+	question := CommunicationMessage{MessageID: sweepMessageID, ManagerID: sweepManagerID, Source: SessionTarget{ID: sweepWorkerID, SessionID: "worker", Generation: sweepLeaseGen, Pane: ended}, Kind: "question", Text: "pending?", CreatedAt: time.Now().UnixMilli()}
+	cases := []struct {
+		name         string
+		server       ProcessIdentity
+		messages     []CommunicationMessage
+		launch       string
+		wantReleased bool
+	}{
+		{"exited idle worker", ended, nil, "exited", true},
+		{"exited worker with open question", ended, []CommunicationMessage{question}, "exited", false},
+		{"unreachable worker", liveIdentity(t), nil, "unreachable", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := sweepStore(t)
+			writeLaunchedWorker(t, c, sweepWorkerID, tc.server, ended)
+			m, l, err := c.store.load(sweepWorkerID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.facts(context.Background(), m, l).Launch; got != tc.launch {
+				t.Fatalf("fixture launch = %s, want %s", got, tc.launch)
+			}
+			saveSweepState(t, c, CommunicationManager{ID: sweepManagerID, SessionFile: "/fixture/manager.jsonl", SessionID: "manager", Enabled: true, Lease: &CommunicationLease{Generation: sweepLeaseGen, Process: liveIdentity(t)}}, tc.messages...)
+			state := sweepAndLoad(t, c)
+			if !state.Managers[0].Enabled {
+				t.Fatal("live manager was disabled")
+			}
+			if released := len(state.Bindings) == 0; released != tc.wantReleased {
+				t.Fatalf("released = %v, want %v: %+v", released, tc.wantReleased, state.Bindings)
+			}
+		})
+	}
+}
+
+func TestSweepKeepsStartingWorkerBound(t *testing.T) {
+	c := sweepStore(t)
+	writeExitedWorker(t, c, sweepWorkerID)
+	saveSweepState(t, c, CommunicationManager{ID: sweepManagerID, SessionFile: "/fixture/manager.jsonl", SessionID: "manager", Enabled: true, Lease: &CommunicationLease{Generation: sweepLeaseGen, Process: liveIdentity(t)}})
+	if state := sweepAndLoad(t, c); len(state.Bindings) != 1 {
+		t.Fatalf("starting worker was released: %+v", state.Bindings)
+	}
+}
